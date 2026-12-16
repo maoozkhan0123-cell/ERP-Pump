@@ -1,0 +1,13 @@
+node_modules/
+.npm-cache/
+.pnpm-store/
+*.tsbuildinfo
+.next/
+.vercel/
+dist/
+coverage/
+apps/local-erp/data/
+.env
+.env.*
+!.env.example
+*.log
