@@ -1,0 +1,825 @@
+// Petrol Pump ERP — full data model (all phases).
+// Money: Decimal(18,2). Liters: Decimal(18,3). Cost rates: Decimal(18,4).
+// Every business table carries stationId. Journals are written ONLY by PostingService.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────────────────────── Enums ─────────────────────────────
+
+enum Role {
+  ADMIN
+  MANAGER
+  ACCOUNTANT
+  OPERATOR
+}
+
+enum AccountNature {
+  ASSET
+  LIABILITY
+  EQUITY
+  INCOME
+  EXPENSE
+}
+
+enum AccountType {
+  GROUP
+  GENERAL
+  CUSTOMER
+  SUPPLIER
+  BANK
+  CASH
+  EMPLOYEE
+  EXPENSE
+  PARTNER
+  INCOME
+  INVENTORY
+}
+
+enum DrCr {
+  DR
+  CR
+}
+
+enum ProductCategory {
+  FUEL
+  LUBRICANT
+}
+
+enum ShiftStatus {
+  OPEN
+  CLOSED
+}
+
+enum DocStatus {
+  POSTED
+  DELETED
+}
+
+enum ShortExcessMode {
+  SHORT_EXCESS_ACCOUNT
+  NOZZLE_MAN_ACCOUNT
+}
+
+enum CreditLimitMode {
+  WARN
+  BLOCK
+}
+
+enum DipFrequency {
+  PER_SHIFT
+  PER_DAY
+}
+
+enum PaymentMode {
+  CASH
+  CREDIT
+  BANK
+}
+
+enum CollectionType {
+  CASH_SALE
+  CARD
+  BANK
+}
+
+enum CashVoucherType {
+  CASH_IN
+  CASH_OUT
+  EXPENSE
+  BANK_DEPOSIT
+  BANK_WITHDRAWAL
+  BANK_TRANSFER
+}
+
+enum VoucherType {
+  OPENING
+  METER_SALE
+  TANK_DIP
+  PURCHASE
+  CREDIT_SALE
+  COLLECTION
+  LUBE_SALE
+  DIRECT_SALE
+  SUPPLY_IN
+  SUPPLY_OUT
+  CASH_IN
+  CASH_OUT
+  EXPENSE
+  BANK
+  JOURNAL
+  SHIFT_CLOSE
+  DAY_CLOSE
+  YEAR_CLOSE
+  REVERSAL
+}
+
+enum StockMoveType {
+  OPENING
+  PURCHASE
+  METER_SALE
+  DIRECT_SALE
+  LUBE_SALE
+  DIP_ADJUSTMENT
+  SUPPLY_TRANSFER
+  REVERSAL
+}
+
+// ───────────────────────── Identity & stations ─────────────────────────
+
+model User {
+  id           String        @id @default(uuid())
+  username     String        @unique
+  name         String
+  passwordHash String
+  role         Role          @default(OPERATOR)
+  active       Boolean       @default(true)
+  tokenVersion Int           @default(0)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  stations     UserStation[]
+  auditLogs    AuditLog[]
+}
+
+/// Per-station access. permissions JSON: { "<module>": ["view","add","edit","delete","print"] }.
+/// Empty/null permissions = role defaults.
+model UserStation {
+  userId      String
+  stationId   String
+  permissions Json?
+  user        User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  station     Station @relation(fields: [stationId], references: [id], onDelete: Cascade)
+
+  @@id([userId, stationId])
+}
+
+model Station {
+  id                String          @id @default(uuid())
+  code              String          @unique
+  name              String
+  address           String?
+  phone             String?
+  ntn               String?
+  logoUrl           String?
+  // settings
+  shortExcessMode   ShortExcessMode @default(SHORT_EXCESS_ACCOUNT)
+  creditLimitMode   CreditLimitMode @default(WARN)
+  dipFrequency      DipFrequency    @default(PER_DAY)
+  dipTolerancePct   Decimal         @default(0.5) @db.Decimal(6, 3)
+  postDipVariance   Boolean         @default(false)
+  active            Boolean         @default(true)
+  createdAt         DateTime        @default(now())
+
+  users             UserStation[]
+  financialYears    FinancialYear[]
+  accounts          Account[]
+  products          Product[]
+  tanks             Tank[]
+  nozzles           Nozzle[]
+  employees         Employee[]
+  shiftTemplates    ShiftTemplate[]
+  shifts            Shift[]
+  journals          Journal[]
+}
+
+model FinancialYear {
+  id        String   @id @default(uuid())
+  stationId String
+  name      String // e.g. "2026-27"
+  startDate DateTime @db.Date
+  endDate   DateTime @db.Date
+  closed    Boolean  @default(false)
+  closedAt  DateTime?
+  station   Station  @relation(fields: [stationId], references: [id])
+
+  @@unique([stationId, name])
+}
+
+/// Gap-free voucher numbering: row-locked (SELECT ... FOR UPDATE) inside the posting transaction.
+model VoucherSequence {
+  id              String      @id @default(uuid())
+  stationId       String
+  financialYearId String
+  voucherType     VoucherType
+  lastNo          Int         @default(0)
+
+  @@unique([stationId, financialYearId, voucherType])
+}
+
+// ───────────────────────────── Accounts ─────────────────────────────
+
+model Account {
+  id              String        @id @default(uuid())
+  stationId       String
+  code            String
+  name            String
+  nature          AccountNature
+  type            AccountType   @default(GENERAL)
+  isGroup         Boolean       @default(false)
+  parentId        String?
+  systemKey       String? // e.g. CASH_IN_HAND, PUMP_SALES_CONTROL, FUEL_SALES:<productId>
+  isSystem        Boolean       @default(false)
+  phone           String?
+  cnic            String?
+  address         String?
+  vehicleNumbers  String[]
+  creditLimit     Decimal?      @db.Decimal(18, 2)
+  openingBalance  Decimal       @default(0) @db.Decimal(18, 2)
+  openingType     DrCr          @default(DR)
+  bankAccountNo   String?
+  active          Boolean       @default(true)
+  deletedAt       DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  station         Station       @relation(fields: [stationId], references: [id])
+  parent          Account?      @relation("AccountTree", fields: [parentId], references: [id])
+  children        Account[]     @relation("AccountTree")
+  lines           JournalLine[]
+  employee        Employee?
+  attachments     AccountAttachment[]
+
+  @@unique([stationId, code])
+  @@unique([stationId, systemKey])
+  @@index([stationId, type])
+}
+
+/// Bills and images kept inside one person's khata.
+model AccountAttachment {
+  id           String   @id @default(uuid())
+  stationId    String
+  accountId    String
+  fileName     String
+  originalName String
+  mimeType     String
+  size         Int
+  note         String?
+  businessDate DateTime @db.Date
+  createdById  String?
+  createdAt    DateTime @default(now())
+  account      Account  @relation(fields: [accountId], references: [id])
+
+  @@index([stationId, accountId, businessDate])
+}
+
+/// Private bill and receipt bytes. Files must survive serverless restarts.
+model StoredFile {
+  id        String   @id @default(uuid())
+  stationId String
+  mimeType  String
+  data      Bytes
+  createdAt DateTime @default(now())
+
+  @@index([stationId])
+}
+
+// ───────────────────────────── Journal ─────────────────────────────
+
+model Journal {
+  id            String        @id @default(uuid())
+  stationId     String
+  financialYearId String
+  voucherType   VoucherType
+  voucherNo     Int
+  voucherRef    String // e.g. "JV-2026-000123"
+  date          DateTime // exact posting date-time
+  businessDate  DateTime      @db.Date
+  narration     String?
+  sourceType    String? // e.g. "CreditSale", "Shift"
+  sourceId      String?
+  reversalOfId  String?       @unique
+  isReversed    Boolean       @default(false)
+  createdById   String?
+  createdAt     DateTime      @default(now())
+
+  station       Station       @relation(fields: [stationId], references: [id])
+  lines         JournalLine[]
+  reversalOf    Journal?      @relation("Reversal", fields: [reversalOfId], references: [id])
+  reversedBy    Journal?      @relation("Reversal")
+
+  @@unique([stationId, financialYearId, voucherType, voucherNo])
+  @@index([stationId, businessDate])
+  @@index([sourceType, sourceId])
+}
+
+model JournalLine {
+  id           String    @id @default(uuid())
+  journalId    String
+  stationId    String
+  accountId    String
+  debit        Decimal   @default(0) @db.Decimal(18, 2)
+  credit       Decimal   @default(0) @db.Decimal(18, 2)
+  narration    String?
+  businessDate DateTime  @db.Date
+  chequeNo     String?
+  clearedAt    DateTime? @db.Date // bank reconciliation
+  journal      Journal   @relation(fields: [journalId], references: [id], onDelete: Cascade)
+  account      Account   @relation(fields: [accountId], references: [id])
+
+  @@index([stationId, accountId, businessDate])
+}
+
+// ───────────────────────── Products, tanks, nozzles ─────────────────────────
+
+model Product {
+  id           String          @id @default(uuid())
+  stationId    String
+  name         String
+  code         String?
+  category     ProductCategory
+  unit         String          @default("Ltr")
+  brand        String?
+  packSize     String?
+  barcode      String?
+  reorderLevel Decimal         @default(0) @db.Decimal(18, 3)
+  avgCost      Decimal         @default(0) @db.Decimal(18, 4) // weighted-average cost per unit
+  stockQty     Decimal         @default(0) @db.Decimal(18, 3) // total stock (fuel = sum of tanks)
+  sellingRate  Decimal         @default(0) @db.Decimal(18, 2) // current rate (mirror of latest RateHistory)
+  purchaseRate Decimal         @default(0) @db.Decimal(18, 2)
+  active       Boolean         @default(true)
+  createdAt    DateTime        @default(now())
+
+  station      Station         @relation(fields: [stationId], references: [id])
+  rates        RateHistory[]
+  tanks        Tank[]
+  nozzles      Nozzle[]
+
+  @@unique([stationId, name])
+}
+
+model RateHistory {
+  id           String   @id @default(uuid())
+  stationId    String
+  productId    String
+  sellingRate  Decimal  @db.Decimal(18, 2)
+  purchaseRate Decimal  @db.Decimal(18, 2)
+  effectiveAt  DateTime
+  remarks      String?
+  createdById  String?
+  createdAt    DateTime @default(now())
+  product      Product  @relation(fields: [productId], references: [id])
+
+  @@index([stationId, productId, effectiveAt])
+}
+
+model Tank {
+  id          String            @id @default(uuid())
+  stationId   String
+  name        String
+  productId   String
+  capacity    Decimal           @db.Decimal(18, 3)
+  deadStock   Decimal           @default(0) @db.Decimal(18, 3)
+  stockQty    Decimal           @default(0) @db.Decimal(18, 3) // book stock
+  active      Boolean           @default(true)
+  station     Station           @relation(fields: [stationId], references: [id])
+  product     Product           @relation(fields: [productId], references: [id])
+  calibration TankCalibration[]
+  nozzles     Nozzle[]
+  dips        TankDip[]
+
+  @@unique([stationId, name])
+}
+
+model TankCalibration {
+  id     String  @id @default(uuid())
+  tankId String
+  mm     Decimal @db.Decimal(10, 1)
+  liters Decimal @db.Decimal(18, 3)
+  tank   Tank    @relation(fields: [tankId], references: [id], onDelete: Cascade)
+
+  @@unique([tankId, mm])
+}
+
+/// A "Unit" in the client's software = one nozzle.
+model Nozzle {
+  id           String          @id @default(uuid())
+  stationId    String
+  unitNo       Int
+  name         String?
+  productId    String
+  tankId       String
+  currentMeter Decimal         @default(0) @db.Decimal(18, 3)
+  active       Boolean         @default(true)
+  station      Station         @relation(fields: [stationId], references: [id])
+  product      Product         @relation(fields: [productId], references: [id])
+  tank         Tank            @relation(fields: [tankId], references: [id])
+  readings     NozzleReading[]
+  adjustments  MeterAdjustment[]
+
+  @@unique([stationId, unitNo])
+}
+
+model MeterAdjustment {
+  id          String   @id @default(uuid())
+  stationId   String
+  nozzleId    String
+  oldMeter    Decimal  @db.Decimal(18, 3)
+  newMeter    Decimal  @db.Decimal(18, 3)
+  reason      String
+  createdById String?
+  createdAt   DateTime @default(now())
+  nozzle      Nozzle   @relation(fields: [nozzleId], references: [id])
+}
+
+model Employee {
+  id          String    @id @default(uuid())
+  stationId   String
+  name        String
+  phone       String?
+  cnic        String?
+  designation String    @default("Nozzle Man")
+  accountId   String    @unique
+  active      Boolean   @default(true)
+  station     Station   @relation(fields: [stationId], references: [id])
+  account     Account   @relation(fields: [accountId], references: [id])
+  readings    NozzleReading[]
+}
+
+// ───────────────────────────── Shifts ─────────────────────────────
+
+model ShiftTemplate {
+  id        String  @id @default(uuid())
+  stationId String
+  name      String // Morning / Night
+  startTime String // "06:00"
+  endTime   String // "18:00" (if <= startTime the shift crosses midnight)
+  sequence  Int
+  active    Boolean @default(true)
+  station   Station @relation(fields: [stationId], references: [id])
+  shifts    Shift[]
+
+  @@unique([stationId, name])
+}
+
+/// One shift instance. Business date = the date the shift STARTED on.
+model Shift {
+  id              String          @id @default(uuid())
+  stationId       String
+  templateId      String
+  docNo           String // meter reading "Invoice No"
+  businessDate    DateTime        @db.Date
+  openedAt        DateTime
+  closedAt        DateTime?
+  status          ShiftStatus     @default(OPEN)
+  openedById      String?
+  closedById      String?
+  // reconciliation (filled at close)
+  meterValue      Decimal?        @db.Decimal(18, 2)
+  creditValue     Decimal?        @db.Decimal(18, 2)
+  cardBankValue   Decimal?        @db.Decimal(18, 2)
+  directValue     Decimal?        @db.Decimal(18, 2) // cash-sale collections recorded separately
+  cashExpected    Decimal?        @db.Decimal(18, 2)
+  cashCounted     Decimal?        @db.Decimal(18, 2)
+  shortExcess     Decimal?        @db.Decimal(18, 2) // + excess, - short
+  shortExcessMode ShortExcessMode?
+  chargedEmployeeId String?
+  closeJournalId  String?
+  remarks         String?
+  reopenCount     Int             @default(0)
+  station         Station         @relation(fields: [stationId], references: [id])
+  template        ShiftTemplate   @relation(fields: [templateId], references: [id])
+  readings        NozzleReading[]
+  dips            TankDip[]
+  denomination    Denomination?
+
+  @@unique([stationId, businessDate, templateId])
+  @@index([stationId, status])
+}
+
+/// Meter reading line. Multiple segments per nozzle per shift when the rate changes mid-shift.
+model NozzleReading {
+  id           String    @id @default(uuid())
+  stationId    String
+  shiftId      String
+  nozzleId     String
+  employeeId   String?
+  segmentNo    Int       @default(1)
+  fromAt       DateTime
+  toAt         DateTime?
+  openingMeter Decimal   @db.Decimal(18, 3)
+  closingMeter Decimal?  @db.Decimal(18, 3)
+  testLiters   Decimal   @default(0) @db.Decimal(18, 3)
+  salesLiters  Decimal   @default(0) @db.Decimal(18, 3)
+  rate         Decimal   @db.Decimal(18, 2)
+  amount       Decimal   @default(0) @db.Decimal(18, 2)
+  costRate     Decimal   @default(0) @db.Decimal(18, 4)
+  journalId    String?
+  shift        Shift     @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+  nozzle       Nozzle    @relation(fields: [nozzleId], references: [id])
+  employee     Employee? @relation(fields: [employeeId], references: [id])
+
+  @@unique([shiftId, nozzleId, segmentNo])
+}
+
+model TankDip {
+  id           String   @id @default(uuid())
+  stationId    String
+  tankId       String
+  shiftId      String?
+  businessDate DateTime @db.Date
+  dipMm        Decimal  @db.Decimal(10, 1)
+  dipLiters    Decimal  @db.Decimal(18, 3)
+  bookStock    Decimal  @db.Decimal(18, 3)
+  varianceL    Decimal  @db.Decimal(18, 3) // dip − book (+ gain, − loss)
+  variancePct  Decimal  @db.Decimal(9, 3)
+  flagged      Boolean  @default(false)
+  journalId    String?
+  status       DocStatus @default(POSTED)
+  createdById  String?
+  createdAt    DateTime @default(now())
+  tank         Tank     @relation(fields: [tankId], references: [id])
+  shift        Shift?   @relation(fields: [shiftId], references: [id])
+
+  @@index([stationId, businessDate])
+}
+
+model StockMovement {
+  id           String        @id @default(uuid())
+  stationId    String
+  productId    String
+  tankId       String?
+  businessDate DateTime      @db.Date
+  type         StockMoveType
+  qty          Decimal       @db.Decimal(18, 3) // + in, − out
+  costRate     Decimal       @db.Decimal(18, 4)
+  value        Decimal       @db.Decimal(18, 2)
+  sourceType   String
+  sourceId     String
+  createdAt    DateTime      @default(now())
+
+  @@index([stationId, productId, businessDate])
+}
+
+// ───────────────────────── Documents ─────────────────────────
+
+model Purchase {
+  id           String         @id @default(uuid())
+  stationId    String
+  docNo        String
+  supplierId   String // Account (SUPPLIER)
+  invoiceNo    String?
+  businessDate DateTime       @db.Date
+  tankerNo     String?
+  freight      Decimal        @default(0) @db.Decimal(18, 2)
+  tax          Decimal        @default(0) @db.Decimal(18, 2)
+  total        Decimal        @db.Decimal(18, 2)
+  remarks      String?
+  status       DocStatus      @default(POSTED)
+  journalId    String?
+  createdById  String?
+  createdAt    DateTime       @default(now())
+  deletedAt    DateTime?
+  lines        PurchaseLine[]
+
+  @@index([stationId, businessDate])
+}
+
+model PurchaseLine {
+  id            String   @id @default(uuid())
+  purchaseId    String
+  productId     String
+  tankId        String?
+  qty           Decimal  @db.Decimal(18, 3)
+  rate          Decimal  @db.Decimal(18, 4)
+  amount        Decimal  @db.Decimal(18, 2)
+  dipBeforeMm   Decimal? @db.Decimal(10, 1)
+  dipAfterMm    Decimal? @db.Decimal(10, 1)
+  dipBeforeL    Decimal? @db.Decimal(18, 3)
+  dipAfterL     Decimal? @db.Decimal(18, 3)
+  decantShortL  Decimal? @db.Decimal(18, 3) // received by dip − invoiced (− = short)
+  purchase      Purchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+}
+
+model CreditSale {
+  id           String    @id @default(uuid())
+  stationId    String
+  docNo        String
+  customerId   String // Account (CUSTOMER)
+  vehicleNo    String?
+  slipBookNo   String
+  slipNo       Int
+  productId    String
+  liters       Decimal   @db.Decimal(18, 3)
+  rate         Decimal   @db.Decimal(18, 2)
+  amount       Decimal   @db.Decimal(18, 2)
+  shiftId      String?
+  employeeId   String?
+  businessDate DateTime  @db.Date
+  remarks      String?
+  status       DocStatus @default(POSTED)
+  journalId    String?
+  createdById  String?
+  createdAt    DateTime  @default(now())
+  deletedAt    DateTime?
+
+  @@index([stationId, businessDate])
+  @@index([stationId, slipBookNo, slipNo])
+}
+
+/// Cash sale / card / bank collections against pump sales.
+model Collection {
+  id           String         @id @default(uuid())
+  stationId    String
+  docNo        String
+  type         CollectionType
+  accountId    String // Cash in Hand or Bank account
+  amount       Decimal        @db.Decimal(18, 2)
+  reference    String?
+  shiftId      String?
+  businessDate DateTime       @db.Date
+  remarks      String?
+  status       DocStatus      @default(POSTED)
+  journalId    String?
+  createdById  String?
+  createdAt    DateTime       @default(now())
+  deletedAt    DateTime?
+
+  @@index([stationId, businessDate])
+}
+
+model LubeSale {
+  id           String         @id @default(uuid())
+  stationId    String
+  docNo        String
+  paymentMode  PaymentMode
+  customerId   String? // when CREDIT
+  bankAccountId String? // when BANK
+  businessDate DateTime       @db.Date
+  shiftId      String?
+  subTotal     Decimal        @db.Decimal(18, 2)
+  discount     Decimal        @default(0) @db.Decimal(18, 2)
+  total        Decimal        @db.Decimal(18, 2)
+  remarks      String?
+  status       DocStatus      @default(POSTED)
+  journalId    String?
+  createdById  String?
+  createdAt    DateTime       @default(now())
+  deletedAt    DateTime?
+  lines        LubeSaleLine[]
+
+  @@index([stationId, businessDate])
+}
+
+model LubeSaleLine {
+  id         String   @id @default(uuid())
+  lubeSaleId String
+  productId  String
+  qty        Decimal  @db.Decimal(18, 3)
+  rate       Decimal  @db.Decimal(18, 2)
+  amount     Decimal  @db.Decimal(18, 2)
+  costRate   Decimal  @db.Decimal(18, 4)
+  lubeSale   LubeSale @relation(fields: [lubeSaleId], references: [id], onDelete: Cascade)
+}
+
+/// D Sales: bulk fuel sold directly from a tank, not through nozzle meters.
+model DirectSale {
+  id           String      @id @default(uuid())
+  stationId    String
+  docNo        String
+  paymentMode  PaymentMode
+  customerId   String?
+  partyName    String?
+  vehicleNo    String?
+  tankId       String
+  productId    String
+  liters       Decimal     @db.Decimal(18, 3)
+  rate         Decimal     @db.Decimal(18, 2)
+  amount       Decimal     @db.Decimal(18, 2)
+  costRate     Decimal     @db.Decimal(18, 4)
+  businessDate DateTime    @db.Date
+  shiftId      String?
+  remarks      String?
+  status       DocStatus   @default(POSTED)
+  journalId    String?
+  createdById  String?
+  createdAt    DateTime    @default(now())
+  deletedAt    DateTime?
+
+  @@index([stationId, businessDate])
+}
+
+/// Supply business: lot/trip-wise trading, separate from pump tank stock.
+model SupplyLot {
+  id           String           @id @default(uuid())
+  stationId    String
+  docNo        String
+  lotNo        String
+  supplierId   String
+  productId    String
+  qty          Decimal          @db.Decimal(18, 3)
+  rate         Decimal          @db.Decimal(18, 2)
+  amount       Decimal          @db.Decimal(18, 2)
+  freight      Decimal          @default(0) @db.Decimal(18, 2)
+  otherExpense Decimal          @default(0) @db.Decimal(18, 2)
+  vehicleNo    String?
+  businessDate DateTime         @db.Date
+  remarks      String?
+  closed       Boolean          @default(false)
+  status       DocStatus        @default(POSTED)
+  journalId    String?
+  createdById  String?
+  createdAt    DateTime         @default(now())
+  deletedAt    DateTime?
+  deliveries   SupplyDelivery[]
+
+  @@unique([stationId, lotNo])
+}
+
+model SupplyDelivery {
+  id           String    @id @default(uuid())
+  stationId    String
+  docNo        String
+  lotId        String
+  customerId   String
+  qty          Decimal   @db.Decimal(18, 3)
+  rate         Decimal   @db.Decimal(18, 2)
+  amount       Decimal   @db.Decimal(18, 2)
+  freight      Decimal   @default(0) @db.Decimal(18, 2)
+  vehicleNo    String?
+  businessDate DateTime  @db.Date
+  remarks      String?
+  status       DocStatus @default(POSTED)
+  journalId    String?
+  createdById  String?
+  createdAt    DateTime  @default(now())
+  deletedAt    DateTime?
+  lot          SupplyLot @relation(fields: [lotId], references: [id])
+}
+
+/// Cash IN / Cash Out / Expense / Bank deposit-withdrawal-transfer.
+model CashVoucher {
+  id            String          @id @default(uuid())
+  stationId     String
+  docNo         String
+  type          CashVoucherType
+  fromAccountId String // credited
+  toAccountId   String // debited
+  amount        Decimal         @db.Decimal(18, 2)
+  chequeNo      String?
+  receiptUrl    String?
+  businessDate  DateTime        @db.Date
+  shiftId       String?
+  narration     String?
+  status        DocStatus       @default(POSTED)
+  journalId     String?
+  createdById   String?
+  createdAt     DateTime        @default(now())
+  deletedAt     DateTime?
+
+  @@index([stationId, businessDate])
+}
+
+model Denomination {
+  id           String   @id @default(uuid())
+  stationId    String
+  shiftId      String?  @unique
+  businessDate DateTime @db.Date
+  counts       Json // { "5000": 10, "1000": 25, ..., "coins": 340 }
+  total        Decimal  @db.Decimal(18, 2)
+  systemCash   Decimal  @db.Decimal(18, 2)
+  difference   Decimal  @db.Decimal(18, 2) // total − systemCash
+  remarks      String?
+  createdById  String?
+  createdAt    DateTime @default(now())
+  shift        Shift?   @relation(fields: [shiftId], references: [id])
+
+  @@index([stationId, businessDate])
+}
+
+model DayClose {
+  id              String    @id @default(uuid())
+  stationId       String
+  businessDate    DateTime  @db.Date
+  closed          Boolean   @default(true)
+  closedAt        DateTime  @default(now())
+  closedById      String?
+  pumpControlDiff Decimal   @default(0) @db.Decimal(18, 2)
+  journalId       String?
+  remarks         String?
+  reopenedAt      DateTime?
+  reopenedById    String?
+
+  @@unique([stationId, businessDate])
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  stationId String?
+  userId    String?
+  ip        String?
+  action    String // CREATE / UPDATE / DELETE / REOPEN / LOGIN
+  entity    String
+  entityId  String?
+  before    Json?
+  after     Json?
+  createdAt DateTime @default(now())
+  user      User?    @relation(fields: [userId], references: [id])
+
+  @@index([stationId, entity, createdAt])
+}
