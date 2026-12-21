@@ -101,6 +101,8 @@ describe('#11 missing slips', () => {
     for (const slipNo of [101, 102, 104]) {
       await st.api.post('/api/credit-sales', { customerId: ids.customer, slipBookNo: 'MS', slipNo, productId: ids.fuel, liters: '10', businessDate: '2026-11-02' }).expect(201);
     }
+    const listed = await st.api.get('/api/credit-sales?from=2026-11-02&to=2026-11-02').expect(200);
+    expect(listed.body.find((sale: { slipBookNo: string }) => sale.slipBookNo === 'MS')).toMatchObject({ customerName: 'Ali Transport', productName: 'Super' });
     await st.api.post('/api/credit-sales', { customerId: ids.customer, slipBookNo: 'MS', slipNo: 101, productId: ids.fuel, liters: '1', businessDate: '2026-11-02' }).expect(409);
     const r = await st.api.get('/api/credit-sales/missing-slips?slipBookNo=MS').expect(200);
     expect(r.body).toEqual([{ slipBookNo: 'MS', slipNo: 103, prevSlipNo: 102, nextSlipNo: 104 }]);
@@ -126,6 +128,22 @@ describe('#12 delete voucher', () => {
 });
 
 describe('#8 day close', () => {
+  const closedShift = async (date: string) => {
+    const tpl = await prisma.shiftTemplate.findFirstOrThrow({ where: { stationId: st.stationId } });
+    await prisma.shift.create({ data: {
+      stationId: st.stationId, templateId: tpl.id, docNo: `DC-${date}`, businessDate: toDateOnly(date),
+      openedAt: new Date(), closedAt: new Date(), status: 'CLOSED',
+    } });
+  };
+  const countCash = async (date: string, override?: string) => {
+    const cash = await st.api.get(`/api/denominations/system-cash?date=${date}`).expect(200);
+    const total = Number(override ?? cash.body.systemCash);
+    expect(total).toBeGreaterThanOrEqual(0);
+    const notes = Math.floor(total / 5000);
+    await st.api.post('/api/denominations', { businessDate: date, counts: {
+      '5000': notes, coins: (total - notes * 5000).toFixed(2),
+    } }).expect(201);
+  };
   const meterSale = (date: string, amount: string) =>
     prisma.$transaction(async (tx) =>
       posting.post(tx, {
@@ -143,6 +161,7 @@ describe('#8 day close', () => {
 
   it('leaves Pump Sales Control at 0 after a correct day', async () => {
     const date = '2026-11-10';
+    await closedShift(date);
     const pscBefore = await sysBalance(prisma, st.stationId, SYS.PUMP_SALES_CONTROL);
     await meterSale(date, '500000');
     await st.api.post('/api/credit-sales', { customerId: ids.customer, slipBookNo: 'DC', slipNo: 1, productId: ids.fuel, liters: '480', businessDate: date }).expect(201); // 120,000
@@ -150,24 +169,43 @@ describe('#8 day close', () => {
     await handover(date, '350000');
     const status = await st.api.get(`/api/day-close/status?date=${date}`).expect(200);
     expect(status.body.pumpSalesControl).toBe('0.00');
-    expect(status.body.canClose).toBe(true);
+    expect(status.body.canClose).toBe(false);
+    expect(status.body.cashCount).toBeNull();
+    await st.api.post('/api/day-close', { businessDate: date }).expect(400);
+    await countCash(date, '0');
+    const wrongCount = await st.api.get(`/api/day-close/status?date=${date}`).expect(200);
+    expect(wrongCount.body.canClose).toBe(false);
+    expect(wrongCount.body.cashDifference).not.toBe('0.00');
+    await st.api.post('/api/day-close', { businessDate: date }).expect(400);
+    await countCash(date);
+    const ready = await st.api.get(`/api/day-close/status?date=${date}`).expect(200);
+    expect(ready.body.cashDifference).toBe('0.00');
+    expect(ready.body.canClose).toBe(true);
     const r = await st.api.post('/api/day-close', { businessDate: date }).expect(201);
     expect(r.body.journalId).toBeNull();
     expect(await sysBalance(prisma, st.stationId, SYS.PUMP_SALES_CONTROL)).toBe(pscBefore);
   });
 
-  it('posts a non-zero day difference to Cash Short/Excess (remarks required)', async () => {
+  it('blocks day close until Pump Sales Control is reconciled by a real collection', async () => {
     const date = '2026-11-11';
+    await closedShift(date);
     const sxBefore = await sysBalance(prisma, st.stationId, SYS.CASH_SHORT_EXCESS);
     const pscBefore = await sysBalance(prisma, st.stationId, SYS.PUMP_SALES_CONTROL);
     await meterSale(date, '1000');
     await handover(date, '900');
+    const open = await st.api.get(`/api/day-close/status?date=${date}`).expect(200);
+    expect(open.body.pumpSalesControl).toBe('100.00');
+    expect(open.body.canClose).toBe(false);
     await st.api.post('/api/day-close', { businessDate: date }).expect(400);
-    const r = await st.api.post('/api/day-close', { businessDate: date, remarks: 'Unexplained short' }).expect(201);
-    expect(r.body.journalId).toBeTruthy();
-    expect(r.body.pumpControlDiff).toBe('100');
+    await st.api.post('/api/day-close', { businessDate: date, remarks: 'Unexplained short' }).expect(400);
+    expect(await sysBalance(prisma, st.stationId, SYS.CASH_SHORT_EXCESS)).toBe(sxBefore);
+    await st.api.post('/api/collections', { type: 'CASH_SALE', amount: '100', businessDate: date, reference: 'Reconciled cash collection' }).expect(201);
+    await countCash(date);
+    const r = await st.api.post('/api/day-close', { businessDate: date }).expect(201);
+    expect(r.body.journalId).toBeNull();
+    expect(r.body.pumpControlDiff).toBe('0');
     expect(r.body.status.pumpSalesControl).toBe('0.00');
-    expect(Number(await sysBalance(prisma, st.stationId, SYS.CASH_SHORT_EXCESS)) - Number(sxBefore)).toBe(100);
+    expect(await sysBalance(prisma, st.stationId, SYS.CASH_SHORT_EXCESS)).toBe(sxBefore);
     expect(await sysBalance(prisma, st.stationId, SYS.PUMP_SALES_CONTROL)).toBe(pscBefore);
   });
 
@@ -198,6 +236,8 @@ describe('#15 day close blocked by an open shift', () => {
     expect(s.body.openShifts).toHaveLength(1);
     await st.api.post('/api/day-close', { businessDate: date }).expect(400);
     await prisma.shift.update({ where: { id: shift.id }, data: { status: 'CLOSED', closedAt: new Date() } });
+    const cash = await st.api.get(`/api/denominations/system-cash?date=${date}`).expect(200);
+    await st.api.post('/api/denominations', { businessDate: date, counts: { coins: cash.body.systemCash } }).expect(201);
     await st.api.post('/api/day-close', { businessDate: date }).expect(201);
   });
 });

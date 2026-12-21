@@ -8,8 +8,8 @@ import { BookOpen, Plus, Search } from 'lucide-react';
 import { api } from '@/lib/api';
 import { usePerms } from '@/lib/auth';
 import { useInvalidateAll } from '@/lib/queries';
-import { fmtDrCr, fmtMoney } from '@/lib/format';
-import { EmptyState, ErrorState, PageHeader, TableSkeleton } from '@/components/common';
+import { D, fmtDrCr, fmtMoney } from '@/lib/format';
+import { EmptyState, ErrorState, PageHeader, Stat, TableSkeleton } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Badge, Card } from '@/components/ui/card';
 import { Field, Input } from '@/components/ui/input';
@@ -30,6 +30,20 @@ export default function KhataPage() {
   const [designation, setDesignation] = React.useState('Nozzle Man');
   const [busy, setBusy] = React.useState(false);
   const rows = (people.data ?? []).filter((p) => `${p.name} ${p.code} ${p.phone ?? ''}`.toLowerCase().includes(search.toLowerCase()));
+  const summary = React.useMemo(() => {
+    let customerDue = D(0), employeeDue = D(0), customerCredit = D(0), employeeCredit = D(0);
+    for (const p of people.data ?? []) {
+      const b = D(p.balance);
+      if (p.type === 'CUSTOMER') {
+        if (b.gt(0)) customerDue = customerDue.plus(b);
+        else if (b.lt(0)) customerCredit = customerCredit.plus(b.abs());
+      } else {
+        if (b.gt(0)) employeeDue = employeeDue.plus(b);
+        else if (b.lt(0)) employeeCredit = employeeCredit.plus(b.abs());
+      }
+    }
+    return { customerDue, employeeDue, customerCredit, employeeCredit };
+  }, [people.data]);
 
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -40,7 +54,7 @@ export default function KhataPage() {
         ? (await api.post<{ accountId: string }>('/employees', { name: name.trim(), phone: phone.trim() || null, designation: designation.trim() || 'Nozzle Man', active: true })).accountId
         : (await api.post<{ id: string }>('/khata/people', { name: name.trim(), phone: phone.trim(), vehicleNo: vehicleNo.trim() })).id;
       await invalidate();
-      toast.success(mode === 'worker' ? 'Worker added with a khata' : 'Khata holder added');
+      toast.success(mode === 'worker' ? 'Worker ledger created' : 'Customer ledger created');
       router.push(`/khata/${accountId}`);
     } catch {
       /* API shows the error. */
@@ -49,11 +63,17 @@ export default function KhataPage() {
 
   return (
     <div>
-      <PageHeader title="Khata" description="Daily petrol and diesel, payments, due balance and bills under each person's name."
+      <PageHeader title="Customer and Worker Ledgers" description="Track total debits, total credits, and current balances for customers and workers."
         actions={<>
-          {canAdd && <Button size="sm" onClick={() => setMode('customer')}><Plus /> Add khata holder</Button>}
-          {workerPerms.canAdd && <Button size="sm" variant="outline" onClick={() => setMode('worker')}><Plus /> Add worker</Button>}
+          {canAdd && <Button size="sm" onClick={() => setMode('customer')}><Plus /> Add customer account</Button>}
+          {workerPerms.canAdd && <Button size="sm" variant="outline" onClick={() => setMode('worker')}><Plus /> Add worker account</Button>}
         </>} />
+      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat label="Customer receivables" value={fmtMoney(summary.customerDue)} tone={summary.customerDue.gt(0) ? 'destructive' : 'default'} sub="Trade customers only · PKR" />
+        <Stat label="Employee advances" value={fmtMoney(summary.employeeDue)} sub="Worker balances due · PKR" />
+        <Stat label="Customer credits" value={fmtMoney(summary.customerCredit)} tone="success" sub="Customer advance payments · PKR" />
+        <Stat label="Worker credit balances" value={fmtMoney(summary.employeeCredit)} sub="Separate from customer accounts · PKR" />
+      </div>
       {mode && <Card className="mb-4 p-4">
         <form onSubmit={save} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Field label={mode === 'worker' ? 'Worker name' : 'Person / company name'} required><Input value={name} onChange={(e) => setName(e.target.value)} required autoFocus /></Field>
@@ -79,7 +99,7 @@ export default function KhataPage() {
             <td className="px-3 py-2 text-right"><Button variant="ghost" size="sm" asChild><Link href={`/khata/${p.id}`}><BookOpen /> Open</Link></Button></td>
           </tr>)}</tbody>
         </table>
-        {!rows.length && <EmptyState title="No matching khata holders" />}
+        {!rows.length && <EmptyState title="No matching accounts" />}
       </Card>}
     </div>
   );

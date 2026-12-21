@@ -71,9 +71,10 @@ export default function DenominationPage() {
           </CardContent>
         </Card>
         <div className="space-y-2">
-          <Stat label="System cash" value={<Money v={systemCash} />} />
+          <Stat label="System cash" value={<Money v={systemCash} />} tone={D(systemCash).isNegative() ? 'destructive' : 'default'} />
+          {D(systemCash).isNegative() && <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">The cash book balance is negative. Review opening cash, payments and bank deposits before treating this count as reconciled.</p>}
           <Stat label="Counted" value={<Money v={total} />} />
-          <Stat label="Difference" value={<Money v={total.minus(D(systemCash))} signed />} tone={total.minus(D(systemCash)).isNegative() ? 'destructive' : 'success'} />
+          <Stat label={D(systemCash).isNegative() ? 'Unreconciled difference' : 'Difference'} value={D(systemCash).isNegative() ? <span className="text-destructive">{fmtMoney(total.minus(D(systemCash)))}</span> : <Money v={total.minus(D(systemCash))} signed />} tone={D(systemCash).isNegative() || total.minus(D(systemCash)).isNegative() ? 'destructive' : 'success'} />
         </div>
       </div>
       <Card>

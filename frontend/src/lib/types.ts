@@ -6,7 +6,7 @@ export interface Me {
   username: string;
   name: string;
   role: Role;
-  stations: { permissions?: Record<string, string[]> | null; station: { id: string; code: string; name: string; address?: string | null; phone?: string | null } }[];
+  stations: { role?: Role; permissions?: Record<string, string[]> | null; station: { id: string; code: string; name: string; address?: string | null; phone?: string | null } }[];
 }
 
 export interface Station {

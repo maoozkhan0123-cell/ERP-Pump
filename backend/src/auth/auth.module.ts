@@ -27,14 +27,36 @@ export class AuthService {
     return access;
   }
 
-  profile(userId: string) {
-    return this.prisma.user.findUniqueOrThrow({
+  async profile(userId: string) {
+    const user = await this.prisma.user.findUniqueOrThrow({
       where: { id: userId },
       select: {
         id: true, username: true, name: true, role: true,
-        stations: { select: { permissions: true, station: { select: { id: true, code: true, name: true, address: true, phone: true } } } },
+        stations: { select: { permissions: true, station: { select: {
+          id: true, code: true, name: true, address: true, phone: true, active: true,
+          branch: { select: { id: true, companyId: true, active: true, company: { select: { active: true, businessType: true, enabledModules: true } } } },
+        } } } },
       },
     });
+    const [companyMemberships, branchMemberships] = await Promise.all([
+      this.prisma.companyMembership.findMany({ where: { userId }, select: { companyId: true, role: true, permissions: true } }),
+      this.prisma.branchMembership.findMany({ where: { userId }, select: { branchId: true, permissions: true } }),
+    ]);
+    const companies = new Map(companyMemberships.map((entry) => [entry.companyId, entry]));
+    const branches = new Map(branchMemberships.map((entry) => [entry.branchId, entry]));
+    return {
+      id: user.id, username: user.username, name: user.name, role: user.role,
+      stations: user.stations.flatMap((entry) => {
+        const branch = entry.station.branch;
+        const { branch: _branch, active, ...station } = entry.station;
+        if (!active) return [];
+        if (!branch) return [{ station, role: user.role, permissions: entry.permissions }];
+        const companyAccess = companies.get(branch.companyId);
+        const branchAccess = branches.get(branch.id);
+        if (!branch.active || !branch.company.active || branch.company.businessType !== 'PETROL_PUMP' || !branch.company.enabledModules.includes('fuel') || !companyAccess || !branchAccess) return [];
+        return [{ station, role: companyAccess.role, permissions: branchAccess.permissions ?? companyAccess.permissions ?? entry.permissions }];
+      }),
+    };
   }
 }
 

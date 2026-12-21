@@ -388,13 +388,19 @@ describe('Acceptance #10 — dip interpolation', () => {
     // book stock 1000 L @ 200; dip 150 mm = 850 L → variance −150 L (−15 %), posted as loss
     await receiveStock(ts, p.id, t.id, '1000', '200', '2026-12-08');
     await ts.api.patch('/api/stations/current/settings', { postDipVariance: true }).expect(200);
-    const dip = await ts.api.post('/api/tank-dips', { tankId: t.id, businessDate: '2026-12-08', dipMm: '150' }).expect(201);
+    const template = await prisma.shiftTemplate.findFirstOrThrow({ where: { stationId: ts.stationId } });
+    const shift = await prisma.shift.create({ data: { stationId: ts.stationId, templateId: template.id, docNo: 'MR-DIP-TEST', businessDate: toDateOnly('2026-12-08'), openedAt: new Date(), status: 'OPEN' } });
+    const dip = await ts.api.post('/api/tank-dips', { tankId: t.id, businessDate: '2026-12-08', shiftId: shift.id, dipMm: '150' }).expect(201);
     expect(dip.body.dipLiters).toBe('850');
     eq(dip.body.bookStock, 1000);
     eq(dip.body.varianceL, -150);
     eq(dip.body.variancePct, -15);
     expect(dip.body.flagged).toBe(true);
     expect(dip.body.journalId).toBeTruthy();
+    expect(dip.body.businessDate).toBe('2026-12-08');
+    const datedList = await ts.api.get(`/api/tank-dips?tankId=${t.id}`).expect(200);
+    expect(datedList.body[0].businessDate).toBe('2026-12-08');
+    expect(datedList.body[0].shift.businessDate).toBe('2026-12-08');
     eq((await prisma.tank.findUniqueOrThrow({ where: { id: t.id } })).stockQty, 850);
     eq(await sysBalance(prisma, ts.stationId, SYS.STOCK_GAIN_LOSS), 30000);
 

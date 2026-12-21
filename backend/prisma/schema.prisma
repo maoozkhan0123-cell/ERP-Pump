@@ -20,6 +20,16 @@ enum Role {
   OPERATOR
 }
 
+enum BusinessType {
+  PETROL_PUMP
+  AUTO_PARTS
+  CONTRACTOR
+  ASPHALT_PLANT
+  RETAIL
+  WHOLESALE
+  SERVICES
+}
+
 enum AccountNature {
   ASSET
   LIABILITY
@@ -145,6 +155,100 @@ model User {
   updatedAt    DateTime      @updatedAt
   stations     UserStation[]
   auditLogs    AuditLog[]
+  ownedWorkspaces Workspace[] @relation("WorkspaceOwner")
+  companyMemberships CompanyMembership[]
+  branchMemberships BranchMembership[]
+}
+
+/// A customer account can own several legally separate companies.
+model Workspace {
+  id        String    @id @default(uuid())
+  name      String
+  ownerId   String
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  owner     User      @relation("WorkspaceOwner", fields: [ownerId], references: [id])
+  companies Company[]
+
+  @@index([ownerId])
+}
+
+model Company {
+  id               String              @id @default(uuid())
+  workspaceId      String
+  businessType     BusinessType
+  name             String
+  legalName        String
+  registrationNo   String?
+  taxRegistrationNo String?
+  address          String?
+  phone            String?
+  email            String?
+  currency         String              @default("PKR")
+  timezone         String              @default("Asia/Karachi")
+  fiscalStartMonth Int                 @default(7)
+  enabledModules   String[]            @default([])
+  active           Boolean             @default(true)
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+  workspace        Workspace           @relation(fields: [workspaceId], references: [id])
+  branches         Branch[]
+  memberships      CompanyMembership[]
+  businessAccounts BusinessAccount[]
+  ledgerEntries    BusinessLedgerEntry[]
+  businessItems    BusinessItem[]
+  stockMoves       BusinessStockMove[]
+  jobs             BusinessJob[]
+  jobEntries       BusinessJobEntry[]
+  orders           BusinessOrder[]
+
+  @@index([workspaceId, name])
+}
+
+model Branch {
+  id          String                @id @default(uuid())
+  companyId   String
+  code        String
+  name        String
+  address     String?
+  phone       String?
+  active      Boolean               @default(true)
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+  company     Company               @relation(fields: [companyId], references: [id])
+  memberships BranchMembership[]
+  station     Station?
+  ledger      BusinessLedgerEntry[]
+  stockMoves  BusinessStockMove[]
+  jobs        BusinessJob[]
+  orders      BusinessOrder[]
+
+  @@unique([companyId, code])
+}
+
+/// Company permissions are independent of the legacy global user role.
+model CompanyMembership {
+  companyId   String
+  userId      String
+  role        Role
+  permissions Json?
+  company     Company @relation(fields: [companyId], references: [id])
+  user        User    @relation(fields: [userId], references: [id])
+
+  @@id([companyId, userId])
+  @@index([userId])
+}
+
+/// Explicit branch grants; an absent grant never implies branch access.
+model BranchMembership {
+  branchId    String
+  userId      String
+  permissions Json?
+  branch      Branch @relation(fields: [branchId], references: [id])
+  user        User   @relation(fields: [userId], references: [id])
+
+  @@id([branchId, userId])
+  @@index([userId])
 }
 
 /// Per-station access. permissions JSON: { "<module>": ["view","add","edit","delete","print"] }.
@@ -175,6 +279,8 @@ model Station {
   postDipVariance   Boolean         @default(false)
   active            Boolean         @default(true)
   createdAt         DateTime        @default(now())
+  branchId          String?         @unique
+  branch            Branch?         @relation(fields: [branchId], references: [id])
 
   users             UserStation[]
   financialYears    FinancialYear[]
@@ -822,4 +928,261 @@ model AuditLog {
   user      User?    @relation(fields: [userId], references: [id])
 
   @@index([stationId, entity, createdAt])
+}
+
+// ──────────────────── Multi-business core (Odoo-style) ────────────────────
+
+enum BusinessAccountType {
+  CASH
+  BANK
+  CUSTOMER
+  SUPPLIER
+  CLIENT
+  SUBCONTRACTOR
+  LABOUR
+  EQUIPMENT
+  EXPENSE
+  INCOME
+  EQUITY
+  GENERAL
+}
+
+enum BusinessStockMoveKind {
+  OPENING
+  IN
+  OUT
+  ADJUST_IN
+  ADJUST_OUT
+  PRODUCE_IN
+  PRODUCE_OUT
+}
+
+enum BusinessJobKind {
+  PROJECT
+  BATCH_MIX
+}
+
+enum BusinessJobStatus {
+  ACTIVE
+  COMPLETED
+  ON_HOLD
+  CANCELLED
+}
+
+enum BusinessOrderKind {
+  SALE
+  PURCHASE
+}
+
+enum BusinessOrderStatus {
+  OPEN
+  COMPLETED
+  CANCELLED
+}
+
+model BusinessAccount {
+  id             String                @id @default(uuid())
+  companyId      String
+  code           String
+  name           String
+  type           BusinessAccountType
+  phone          String?
+  address        String?
+  referenceNo    String?               // vehicle/site/NTN/part account ref
+  notes          String?
+  openingDebit   Decimal               @default(0) @db.Decimal(18, 2)
+  openingCredit  Decimal               @default(0) @db.Decimal(18, 2)
+  isSystem       Boolean               @default(false)
+  sysKey         String?
+  active         Boolean               @default(true)
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+  company        Company               @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  entries        BusinessLedgerEntry[] @relation("LedgerAccount")
+  counterEntries BusinessLedgerEntry[] @relation("LedgerCounter")
+  stockMoves     BusinessStockMove[]
+  clientJobs     BusinessJob[]         @relation("JobClient")
+  orders         BusinessOrder[]
+
+  @@unique([companyId, code])
+  @@index([companyId, type, active])
+}
+
+model BusinessLedgerEntry {
+  id               String          @id @default(uuid())
+  companyId        String
+  branchId         String
+  accountId        String
+  counterAccountId String?
+  businessDate     DateTime        @db.Date
+  docNo            String
+  category         String          // SALE | PURCHASE | PAYMENT_IN | PAYMENT_OUT | EXPENSE | JOB_BILL | JOB_COST | BATCH | ADJUST | OPENING | TRANSFER
+  description      String
+  debit            Decimal         @default(0) @db.Decimal(18, 2)
+  credit           Decimal         @default(0) @db.Decimal(18, 2)
+  sourceType       String?
+  sourceId         String?
+  status           DocStatus       @default(POSTED)
+  deletedAt        DateTime?
+  createdById      String?
+  createdAt        DateTime        @default(now())
+  company          Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  branch           Branch          @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  account          BusinessAccount @relation("LedgerAccount", fields: [accountId], references: [id])
+  counterAccount   BusinessAccount? @relation("LedgerCounter", fields: [counterAccountId], references: [id])
+
+  @@index([companyId, branchId, businessDate])
+  @@index([companyId, accountId, businessDate])
+  @@index([sourceType, sourceId])
+}
+
+model BusinessItem {
+  id           String              @id @default(uuid())
+  companyId    String
+  sku          String
+  name         String
+  category     String              @default("General")
+  unit         String              @default("Pcs")
+  brand        String?
+  partNo       String?
+  vehicleModel String?
+  rackLocation String?
+  purchaseRate Decimal             @default(0) @db.Decimal(18, 4)
+  sellingRate  Decimal             @default(0) @db.Decimal(18, 4)
+  reorderLevel Decimal             @default(0) @db.Decimal(18, 3)
+  openingQty   Decimal             @default(0) @db.Decimal(18, 3)
+  openingRate  Decimal             @default(0) @db.Decimal(18, 4)
+  notes        String?
+  active       Boolean             @default(true)
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+  company      Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  moves        BusinessStockMove[]
+  jobEntries   BusinessJobEntry[]
+  orderLines   BusinessOrderLine[]
+
+  @@unique([companyId, sku])
+  @@index([companyId, category, active])
+}
+
+model BusinessStockMove {
+  id            String                @id @default(uuid())
+  companyId     String
+  branchId      String
+  itemId        String
+  accountId     String?
+  kind          BusinessStockMoveKind
+  businessDate  DateTime              @db.Date
+  docNo         String
+  quantity      Decimal               @db.Decimal(18, 3)
+  rate          Decimal               @default(0) @db.Decimal(18, 4)
+  discount      Decimal               @default(0) @db.Decimal(18, 2)
+  amount        Decimal               @default(0) @db.Decimal(18, 2)
+  paymentMode   String?               // CASH | CREDIT | BANK | INTERNAL
+  remarks       String?
+  jobId         String?
+  status        DocStatus             @default(POSTED)
+  deletedAt     DateTime?
+  createdById   String?
+  createdAt     DateTime              @default(now())
+  company       Company               @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  branch        Branch                @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  item          BusinessItem          @relation(fields: [itemId], references: [id])
+  account       BusinessAccount?      @relation(fields: [accountId], references: [id])
+  job           BusinessJob?          @relation(fields: [jobId], references: [id])
+
+  @@index([companyId, branchId, businessDate])
+  @@index([companyId, itemId, businessDate])
+  @@index([companyId, docNo])
+}
+
+model BusinessJob {
+  id              String              @id @default(uuid())
+  companyId       String
+  branchId        String
+  kind            BusinessJobKind
+  code            String
+  name            String
+  clientAccountId String?
+  location        String?
+  mixGrade        String?             // Asphalt plant: e.g. Asphalt Wearing Course (NHA Class A)
+  contractValue   Decimal             @default(0) @db.Decimal(18, 2)
+  budgetCost      Decimal             @default(0) @db.Decimal(18, 2)
+  targetQty       Decimal             @default(0) @db.Decimal(18, 3) // Tons for Asphalt
+  unitRate        Decimal             @default(0) @db.Decimal(18, 4)
+  progressPct     Decimal?            @db.Decimal(5, 2)
+  status          BusinessJobStatus   @default(ACTIVE)
+  startDate       DateTime            @db.Date
+  endDate         DateTime?           @db.Date
+  notes           String?
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+  company         Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  branch          Branch              @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  clientAccount   BusinessAccount?    @relation("JobClient", fields: [clientAccountId], references: [id])
+  entries         BusinessJobEntry[]
+  stockMoves      BusinessStockMove[]
+
+  @@unique([companyId, code])
+  @@index([companyId, kind, status])
+}
+
+model BusinessJobEntry {
+  id           String        @id @default(uuid())
+  companyId    String
+  jobId        String
+  itemId       String?
+  accountId    String?
+  entryType    String        // BILL | PAYMENT | MATERIAL | LABOUR | EQUIPMENT | EXPENSE | PRODUCTION | DISPATCH
+  businessDate DateTime      @db.Date
+  docNo        String
+  description  String
+  quantity     Decimal       @default(0) @db.Decimal(18, 3)
+  unit         String?
+  rate         Decimal       @default(0) @db.Decimal(18, 4)
+  amount       Decimal       @default(0) @db.Decimal(18, 2)
+  status       DocStatus     @default(POSTED)
+  deletedAt    DateTime?
+  createdById  String?
+  createdAt    DateTime      @default(now())
+  company      Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  job          BusinessJob   @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  item         BusinessItem? @relation(fields: [itemId], references: [id])
+
+  @@index([companyId, jobId, businessDate])
+}
+
+/// Operational commitments. Completing an order does not post stock or accounting entries.
+model BusinessOrder {
+  id           String              @id @default(uuid())
+  companyId    String
+  branchId     String
+  kind         BusinessOrderKind
+  code         String
+  accountId    String
+  businessDate DateTime            @db.Date
+  expectedDate DateTime?           @db.Date
+  status       BusinessOrderStatus @default(OPEN)
+  notes        String?
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+  company      Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  branch       Branch              @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  account      BusinessAccount     @relation(fields: [accountId], references: [id])
+  lines        BusinessOrderLine[]
+
+  @@unique([companyId, code])
+  @@index([companyId, branchId, status, businessDate])
+}
+
+model BusinessOrderLine {
+  id        String        @id @default(uuid())
+  orderId   String
+  itemId    String
+  quantity  Decimal       @db.Decimal(18, 3)
+  unitRate  Decimal       @db.Decimal(18, 4)
+  order     BusinessOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  item      BusinessItem  @relation(fields: [itemId], references: [id])
+
+  @@index([itemId])
 }

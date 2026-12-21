@@ -2,6 +2,7 @@ import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import * as bcrypt from 'bcryptjs';
 import { randomUUID } from 'crypto';
+import { todayPk } from '../src/common/dates';
 import { createApp, createTestStation, SYS, TestStation } from './helpers';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { PostingService } from '../src/core/posting.service';
@@ -113,12 +114,15 @@ describe('Reports & dashboard', () => {
   });
 
   it('dashboard returns tanks with correct pct', async () => {
+    const lubricant = await prisma.product.create({ data: { stationId: st.stationId, name: `Engine Oil ${randomUUID().slice(0, 6)}`, category: 'LUBRICANT', unit: 'bottles', sellingRate: '500' } });
+    await prisma.lubeSale.create({ data: { stationId: st.stationId, docNo: `LS-${randomUUID().slice(0, 6)}`, paymentMode: 'CASH', businessDate: todayPk(), subTotal: '1000', total: '1000', lines: { create: [{ productId: lubricant.id, qty: '2', rate: '500', amount: '1000', costRate: '400' }] } } });
     await prisma.tank.create({ data: { stationId: st.stationId, name: 'Tank D1', productId, capacity: '10000', stockQty: '2500' } });
     const res = await st.api.get('/api/dashboard').expect(200);
     const tank = res.body.tanks.find((t: { name: string }) => t.name === 'Tank D1');
     expect(tank).toMatchObject({ product: 'HSD', stockQty: '2500.000', capacity: '10000.000', pct: '25.00' });
     expect(res.body.salesTrend).toHaveLength(30);
     expect(res.body.cashInHand).toBe('249.50');
+    expect(res.body.today.salesByProduct.find((row: { productId: string }) => row.productId === lubricant.id)).toMatchObject({ quantity: '2.000', unit: 'bottles' });
   });
 
   it('pdf and xlsx exports return files with the right content type', async () => {
@@ -136,5 +140,9 @@ describe('Reports & dashboard', () => {
     for (const url of ['/api/reports', '/api/reports/trial-balance', '/api/dashboard']) {
       await request(app.getHttpServer()).get(url).set('Authorization', `Bearer ${token}`).set('X-Station-Id', st.stationId).expect(403);
     }
+  });
+
+  it('rejects consolidation for an unmapped legacy station', async () => {
+    await st.api.get('/api/reports/trial-balance?consolidated=true').expect(403);
   });
 });

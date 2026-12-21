@@ -3,8 +3,8 @@ import './globals.css';
 import { Providers } from '@/components/providers';
 
 export const metadata: Metadata = {
-  title: 'PumpERP',
-  description: 'Petrol pump management system',
+  title: 'Northstar ERP',
+  description: 'Business management for multiple companies and locations',
 };
 
 export const viewport: Viewport = { width: 'device-width', initialScale: 1 };

@@ -43,15 +43,26 @@ export class CreditSalesService {
     private setup: AccountsSetupService, private audit: AuditService, private balances: BalancesService,
   ) {}
 
-  list(stationId: string, q: ListQuery) {
+  async list(stationId: string, q: ListQuery) {
     const s = q.search;
-    return this.prisma.creditSale.findMany({
+    const rows = await this.prisma.creditSale.findMany({
       where: {
         ...docListWhere(stationId, q),
         ...(s ? { OR: [{ docNo: { contains: s, mode: 'insensitive' } }, { vehicleNo: { contains: s, mode: 'insensitive' } }, { slipBookNo: { contains: s, mode: 'insensitive' } }, ...(/^\d+$/.test(s) ? [{ slipNo: Number(s) }] : [])] } : {}),
       },
       orderBy: [{ businessDate: 'desc' }, { slipBookNo: 'asc' }, { slipNo: 'asc' }],
     });
+    const customers = rows.length ? await this.prisma.account.findMany({
+      where: { stationId, id: { in: [...new Set(rows.map((row) => row.customerId))] } },
+      select: { id: true, name: true },
+    }) : [];
+    const products = rows.length ? await this.prisma.product.findMany({
+      where: { stationId, id: { in: [...new Set(rows.map((row) => row.productId))] } },
+      select: { id: true, name: true },
+    }) : [];
+    const names = new Map(customers.map((customer) => [customer.id, customer.name]));
+    const productNames = new Map(products.map((product) => [product.id, product.name]));
+    return rows.map((row) => ({ ...row, customerName: names.get(row.customerId) ?? 'Missing customer record', productName: productNames.get(row.productId) ?? 'Missing product record' }));
   }
 
   async get(stationId: string, id: string, db: Tx = this.prisma) {
@@ -65,7 +76,7 @@ export class CreditSalesService {
 
   /** Credit limit check: current balance + amount vs creditLimit (0 / null = no limit). */
   async checkLimit(stationId: string, customerId: string, amount: string, db: Tx = this.prisma) {
-    const cust = await ledger(db, stationId, customerId, 'Khata holder', ['CUSTOMER', 'EMPLOYEE']);
+    const cust = await ledger(db, stationId, customerId, 'Customer account', ['CUSTOMER', 'EMPLOYEE']);
     const station = await db.station.findUniqueOrThrow({ where: { id: stationId } });
     const balance = await this.balances.balance(cust.id, { db });
     const projected = balance.plus(D(amount));
@@ -79,7 +90,7 @@ export class CreditSalesService {
   }
 
   private async build(tx: Tx, stationId: string, b: CreditSaleBody, selfId?: string) {
-    await ledger(tx, stationId, b.customerId, 'Khata holder', ['CUSTOMER', 'EMPLOYEE']);
+    await ledger(tx, stationId, b.customerId, 'Customer account', ['CUSTOMER', 'EMPLOYEE']);
     const product = await tx.product.findFirst({ where: { id: b.productId, stationId } });
     if (!product) throw new BadRequestException('Product not found');
     if (product.category !== 'FUEL') throw new BadRequestException('Credit fuel sale requires a fuel product');

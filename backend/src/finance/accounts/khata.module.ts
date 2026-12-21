@@ -44,7 +44,7 @@ export class KhataService {
     const account = await this.prisma.account.findFirst({
       where: { id: accountId, stationId, type: { in: ['CUSTOMER', 'EMPLOYEE'] }, isGroup: false, deletedAt: null },
     });
-    if (!account) throw new NotFoundException('Khata not found in this station');
+    if (!account) throw new NotFoundException('Customer ledger not found in this station');
     return account;
   }
 

@@ -2,9 +2,7 @@ import {
   ArrowDownToLine,
   ArrowLeftRight,
   ArrowUpFromLine,
-  Banknote,
   BookOpen,
-  BookText,
   Boxes,
   Building2,
   Calculator,
@@ -17,15 +15,12 @@ import {
   Database,
   Droplets,
   FileChartColumn,
-  Fuel,
   Gauge,
   HandCoins,
   Landmark,
   LayoutDashboard,
   ListTree,
   NotebookPen,
-  PackageMinus,
-  PackagePlus,
   Receipt,
   Scale,
   Search,
@@ -108,13 +103,10 @@ export const NAV: NavGroup[] = [
   {
     label: 'Sales',
     items: [
-      { href: '/khata', label: 'Khata', icon: BookOpen, module: 'creditSales', operator: true },
+      { href: '/khata', label: 'Customer Ledgers', icon: BookOpen, module: 'creditSales', operator: true },
       { href: '/credit-sales', label: 'Credit Sales', icon: CreditCard, module: 'creditSales', operator: true },
       { href: '/collections', label: 'Cash Sale / Collections', icon: HandCoins, module: 'collections', operator: true },
       { href: '/lube-sales', label: 'Lubricant Sale', icon: ShoppingCart, module: 'lubeSales', operator: true },
-      { href: '/direct-sales', label: 'D Sales', icon: Fuel, module: 'directSales' },
-      { href: '/supply-in', label: 'Supply In', icon: PackagePlus, module: 'supply' },
-      { href: '/supply-out', label: 'Supply Out', icon: PackageMinus, module: 'supply' },
     ],
   },
   {
@@ -136,7 +128,7 @@ export const NAV: NavGroup[] = [
   {
     label: 'Accounts',
     items: [
-      { href: '/accounts', label: 'Accounts Reg', icon: ListTree, module: 'accounts' },
+      { href: '/accounts', label: 'Chart of Accounts', icon: ListTree, module: 'accounts' },
       { href: '/account-finder', label: 'Account Finder', icon: Search, module: 'accounts' },
       { href: '/opening-balances', label: 'Opening Balances', icon: Scale, module: 'openingBalances', roles: ['ADMIN', 'MANAGER', 'ACCOUNTANT'] },
     ],
@@ -162,34 +154,6 @@ export const NAV: NavGroup[] = [
   },
 ];
 
-/** Home tiles, in the order of SPEC §9. */
-export const HOME_TILES: NavItem[] = [
-  { href: '/setup', label: 'New Pump Setup', icon: ListChecks, roles: ['ADMIN', 'MANAGER'] },
-  { href: '/accounts', label: 'Accounts Reg', icon: ListTree, module: 'accounts' },
-  { href: '/meter-reading', label: 'Meter Reading', icon: Gauge, module: 'meterReading', operator: true },
-  { href: '/tank-dips', label: 'Tank Dip', icon: Droplets, module: 'tankDip', operator: true },
-  { href: '/shifts', label: 'Shift Open/Close', icon: Clock, module: 'shifts', operator: true },
-  { href: '/cash-in', label: 'Cash IN', icon: ArrowDownToLine, module: 'cashVouchers' },
-  { href: '/expenses', label: 'Expense', icon: Receipt, module: 'cashVouchers' },
-  { href: '/bank', label: 'Bank', icon: Landmark, module: 'cashVouchers' },
-  { href: '/cash-out', label: 'Cash Out', icon: ArrowUpFromLine, module: 'cashVouchers' },
-  { href: '/lube-sales', label: 'Lubricant Sale', icon: ShoppingCart, module: 'lubeSales', operator: true },
-  { href: '/credit-sales', label: 'Credit Sales', icon: CreditCard, module: 'creditSales', operator: true },
-  { href: '/khata', label: 'Khata', icon: BookOpen, module: 'creditSales', operator: true },
-  { href: '/journal-vouchers', label: 'Journal Voucher', icon: NotebookPen, module: 'journalVouchers' },
-  { href: '/direct-sales', label: 'D Sales', icon: Fuel, module: 'directSales' },
-  { href: '/supply-in', label: 'Supply In', icon: PackagePlus, module: 'supply' },
-  { href: '/supply-out', label: 'Supply Out', icon: PackageMinus, module: 'supply' },
-  { href: '/denomination', label: 'Denomination', icon: Coins, module: 'denomination', operator: true },
-  { href: '/cash-book', label: 'Cash Book', icon: BookText, module: 'accounts' },
-  { href: '/collections', label: 'Cash Sale', icon: Banknote, module: 'collections', operator: true },
-  { href: '/account-finder', label: 'Account Finder', icon: Search, module: 'accounts' },
-  { href: '/rates', label: 'Rate Update', icon: Tag, module: 'masters' },
-  { href: '/day-close', label: 'Day Close', icon: CalendarCheck, module: 'dayClose' },
-  { href: '/reports', label: 'Reports', icon: FileChartColumn, module: 'reports' },
-  { href: '/purchases', label: 'Purchase Invoice', icon: Truck, module: 'purchases' },
-];
-
 export const EXTRA_ICONS = { Building2, Database, Wallet, Calculator };
 
 /** Allowed actions for a module at a station, mirroring the backend guard. */
@@ -197,17 +161,20 @@ export function allowedActions(me: Me | undefined, stationId: string | undefined
   if (!me || !stationId) return [];
   const st = me.stations.find((s) => s.station.id === stationId);
   if (!st) return [];
-  if (me.role === 'ADMIN') return [...PERMISSION_ACTIONS];
+  const role = st.role ?? me.role;
+  if (role === 'ADMIN') return [...PERMISSION_ACTIONS];
   if (!module) return ['view'];
-  if (me.role === 'OPERATOR' && !OPERATOR_MODULES.has(module)) return [];
+  if (role === 'OPERATOR' && !OPERATOR_MODULES.has(module)) return [];
   const custom = st?.permissions?.[module];
-  return custom ?? ROLE_DEFAULTS[me.role];
+  return custom ?? ROLE_DEFAULTS[role];
 }
 
 export function canSee(me: Me | undefined, stationId: string | undefined, item: NavItem) {
-  if (!me || !me.stations.some((s) => s.station.id === stationId)) return false;
-  if (item.roles && !item.roles.includes(me.role)) return false;
-  if (me.role === 'OPERATOR' && !item.operator) return false;
+  const station = me?.stations.find((s) => s.station.id === stationId);
+  if (!me || !station) return false;
+  const role = station.role ?? me.role;
+  if (item.roles && !item.roles.includes(role)) return false;
+  if (role === 'OPERATOR' && !item.operator) return false;
   if (!item.module) return true;
   return allowedActions(me, stationId, item.module).includes('view');
 }

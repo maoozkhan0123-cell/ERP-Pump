@@ -8,10 +8,10 @@ import { fmtMoney, fmtQty, type DecLike } from '@/lib/format';
 
 export function PageHeader({ title, description, actions, className }: { title: React.ReactNode; description?: React.ReactNode; actions?: React.ReactNode; className?: string }) {
   return (
-    <div className={cn('mb-4 flex flex-wrap items-end justify-between gap-3', className)}>
+    <div className={cn('mb-5 flex flex-wrap items-end justify-between gap-3 border-b pb-4', className)}>
       <div>
-        <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
-        {description && <p className="text-sm text-muted-foreground">{description}</p>}
+        <h1 className="text-[26px] font-semibold leading-tight tracking-tight">{title}</h1>
+        {description && <p className="mt-1 text-sm text-muted-foreground">{description}</p>}
       </div>
       {actions && <div className="no-print flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
@@ -20,10 +20,10 @@ export function PageHeader({ title, description, actions, className }: { title: 
 
 export function EmptyState({ title = 'Nothing here yet', description, icon: Icon = Inbox, action, className }: { title?: string; description?: React.ReactNode; icon?: React.ElementType; action?: React.ReactNode; className?: string }) {
   return (
-    <div className={cn('flex flex-col items-center justify-center gap-2 px-4 py-10 text-center', className)}>
-      <Icon className="size-8 text-muted-foreground/60" />
+    <div className={cn('flex flex-col items-center justify-center gap-2 px-4 py-9 text-center', className)}>
+      <span className="flex size-11 items-center justify-center rounded-xl bg-primary-soft text-primary"><Icon className="size-5" /></span>
       <p className="text-sm font-medium">{title}</p>
-      {description && <p className="max-w-sm text-xs text-muted-foreground">{description}</p>}
+      {description && <p className="max-w-sm text-[13px] text-muted-foreground">{description}</p>}
       {action}
     </div>
   );
@@ -91,9 +91,9 @@ export function DateRange({ from, to, onChange, className }: { from: string; to:
 export function Stat({ label, value, sub, className, tone }: { label: string; value: React.ReactNode; sub?: React.ReactNode; className?: string; tone?: 'default' | 'success' | 'destructive' | 'warning' }) {
   const t = { default: '', success: 'text-success', destructive: 'text-destructive', warning: 'text-amber-600 dark:text-warning' }[tone ?? 'default'];
   return (
-    <div className={cn('rounded-md border bg-card px-3 py-2', className)}>
+    <div className={cn('rounded-xl border bg-card px-4 py-3', className)}>
       <div className="text-xs text-muted-foreground">{label}</div>
-      <div className={cn('text-lg font-semibold tabular-nums', t)}>{value}</div>
+      <div className={cn('metric-value mt-1 text-xl font-semibold', t)}>{value}</div>
       {sub && <div className="text-xs text-muted-foreground">{sub}</div>}
     </div>
   );

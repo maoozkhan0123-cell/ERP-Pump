@@ -1,7 +1,7 @@
 'use client';
 import * as React from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { FileChartColumn, FileSpreadsheet, FileText, Play, Printer } from 'lucide-react';
+import { FileChartColumn, FileSpreadsheet, FileText, Play, Printer, Search, Star } from 'lucide-react';
 import { api } from '@/lib/api';
 import { usePerms } from '@/lib/auth';
 import { accountOptions, shiftOptions, useAccounts, useEmployees, useProducts, useShiftsRange, useTanks } from '@/lib/queries';
@@ -13,6 +13,7 @@ import { Card } from '@/components/ui/card';
 import { CheckboxField } from '@/components/ui/checkbox';
 import { Combobox } from '@/components/ui/combobox';
 import { Field, Input, Select } from '@/components/ui/input';
+import { useLocalStorage } from '@/lib/hooks';
 
 type FilterType = 'date' | 'account' | 'customer' | 'supplier' | 'product' | 'tank' | 'shift' | 'employee' | 'text' | 'select';
 interface Filter {
@@ -72,6 +73,14 @@ const FALLBACK: ReportDef[] = [
   { key: 'customer-statement', title: 'Customer Statement', filters: [{ key: 'customerId', label: 'Customer', type: 'customer', required: true }, ...D_RANGE] },
   { key: 'rate-history', title: 'Rate History', filters: D_RANGE },
   { key: 'cash-book', title: 'Cash Book', filters: D_RANGE },
+];
+
+const REPORT_GROUPS: { label: string; keys: string[] }[] = [
+  { label: 'Financial', keys: ['general-ledger', 'trial-balance', 'balance-sheet', 'income-statement', 'customer-aging', 'customer-statement'] },
+  { label: 'Sales', keys: ['sales', 'credit-sheet', 'missing-slips', 'credit-sales-profit', 'direct-sales', 'lube-profit'] },
+  { label: 'Purchases and supply', keys: ['purchases', 'supply-in', 'supply-out', 'supply-profit'] },
+  { label: 'Inventory and operations', keys: ['stock', 'shift', 'meter-reading', 'dip-variance', 'rate-history', 'nozzle-man'] },
+  { label: 'Cash and audit', keys: ['daily-cash', 'cash-book', 'delete-history'] },
 ];
 
 function defaultFor(f: Filter) {
@@ -146,6 +155,14 @@ export default function ReportsPage() {
   const [consolidated, setConsolidated] = React.useState(false);
   const [run, setRun] = React.useState<{ key: string; params: Record<string, string> } | null>(null);
   const [busy, setBusy] = React.useState<'' | 'pdf' | 'xlsx'>('');
+  const [search, setSearch] = React.useState('');
+  const [favorites, setFavorites] = useLocalStorage<string[]>('northstar.reports.favorites', []);
+  const [recent, setRecent] = useLocalStorage<string[]>('northstar.reports.recent', []);
+  const filteredDefs = defs.filter((item) => item.title.toLowerCase().includes(search.trim().toLowerCase()));
+  const groupedDefs = REPORT_GROUPS.map((group) => ({ ...group, items: filteredDefs.filter((item) => group.keys.includes(item.key)) })).filter((group) => group.items.length);
+  const otherDefs = filteredDefs.filter((item) => !REPORT_GROUPS.some((group) => group.keys.includes(item.key)));
+  const selectReport = (reportKey: string) => { setKey(reportKey); setRecent([reportKey, ...recent.filter((item) => item !== reportKey)].slice(0, 6)); };
+  const toggleFavorite = (reportKey: string) => setFavorites(favorites.includes(reportKey) ? favorites.filter((item) => item !== reportKey) : [...favorites, reportKey]);
 
   React.useEffect(() => {
     if (!key && defs[0]) setKey(defs[0].key);
@@ -191,19 +208,15 @@ export default function ReportsPage() {
 
   return (
     <div>
-      <PageHeader title="Reports" description="Pick a report, set filters, then view, print or export." />
-      <div className="grid gap-4 lg:grid-cols-[240px_minmax(0,1fr)]">
-        <Card className="no-print max-h-[calc(100vh-10rem)] overflow-auto p-1">
+      <PageHeader title="Reports" description="Choose a report, set its period and filters, then review or export the result." />
+      <div className="grid gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
+        <Card className="no-print max-h-[calc(100vh-8rem)] overflow-auto p-2 lg:sticky lg:top-0">
+          <div className="relative mb-2"><Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Find a report" aria-label="Find a report" className="pl-8" /></div>
           {cat.isLoading && <TableSkeleton rows={10} cols={1} />}
-          {defs.map((d) => (
-            <button
-              key={d.key}
-              onClick={() => setKey(d.key)}
-              className={cn('flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-muted', d.key === key && 'bg-primary/10 font-medium text-primary')}
-            >
-              <FileChartColumn className="size-4 shrink-0 opacity-70" /> {d.title}
-            </button>
-          ))}
+          {!search && recent.some((item) => defs.some((def) => def.key === item)) && <div className="mb-2"><p className="section-eyebrow px-2 py-1">Recently viewed</p>{recent.map((reportKey) => defs.find((item) => item.key === reportKey)).filter((item): item is ReportDef => !!item).slice(0, 3).map((item) => <button key={`recent-${item.key}`} type="button" onClick={() => selectReport(item.key)} className="w-full truncate rounded-lg px-2.5 py-1.5 text-left text-xs text-muted-foreground hover:bg-muted hover:text-foreground">{item.title}</button>)}</div>}
+          {groupedDefs.map((group) => <div key={group.label} className="mb-2"><p className="section-eyebrow px-2 py-1.5">{group.label}</p>{group.items.map((item) => <div key={item.key} className={cn('flex items-center rounded-lg hover:bg-muted', item.key === key && 'bg-primary-soft text-primary')}><button type="button" onClick={() => selectReport(item.key)} className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-2 text-left text-[13px] font-medium"><FileChartColumn className="size-4 shrink-0 opacity-70" /><span className="truncate">{item.title}</span></button><button type="button" onClick={() => toggleFavorite(item.key)} aria-label={favorites.includes(item.key) ? `Remove ${item.title} from favorites` : `Favorite ${item.title}`} aria-pressed={favorites.includes(item.key)} className="p-2 text-muted-foreground hover:text-primary"><Star className={cn('size-3.5', favorites.includes(item.key) && 'fill-primary text-primary')} /></button></div>)}</div>)}
+          {otherDefs.length > 0 && <div><p className="section-eyebrow px-2 py-1.5">Other</p>{otherDefs.map((item) => <button key={item.key} type="button" onClick={() => selectReport(item.key)} className={cn('w-full truncate rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-muted', item.key === key && 'bg-primary-soft font-medium text-primary')}>{item.title}</button>)}</div>}
+          {filteredDefs.length === 0 && !cat.isLoading && <p className="px-2 py-5 text-center text-xs text-muted-foreground">No report matches this search.</p>}
         </Card>
         <div className="min-w-0 space-y-3">
           {def && (
@@ -222,7 +235,7 @@ export default function ReportsPage() {
                 ))}
                 {isAdmin && (
                   <div className="pb-2">
-                    <CheckboxField label="Consolidated (all stations)" checked={consolidated} onChange={setConsolidated} />
+                    <CheckboxField label="Consolidated (authorized branches of this company)" checked={consolidated} onChange={setConsolidated} />
                   </div>
                 )}
                 <div className="ml-auto flex flex-wrap gap-2">

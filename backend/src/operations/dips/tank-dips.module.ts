@@ -50,10 +50,10 @@ export class TankDipsController {
     if (includeDeleted !== 'true') where.status = 'POSTED';
     const rows = await this.prisma.tankDip.findMany({
       where,
-      include: { tank: { select: { id: true, name: true, product: { select: { id: true, name: true } } } }, shift: { select: { id: true, docNo: true, template: { select: { name: true } } } } },
+      include: { tank: { select: { id: true, name: true, product: { select: { id: true, name: true } } } }, shift: { select: { id: true, docNo: true, businessDate: true, template: { select: { name: true } } } } },
       orderBy: [{ businessDate: 'desc' }, { createdAt: 'desc' }],
     });
-    return rows.map((r) => ({ ...r, businessDate: ymd(r.businessDate) }));
+    return rows.map((r) => ({ ...r, businessDate: ymd(r.businessDate), shift: r.shift ? { ...r.shift, businessDate: ymd(r.shift.businessDate) } : null }));
   }
 
   /**

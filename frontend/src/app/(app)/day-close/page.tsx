@@ -28,9 +28,10 @@ export default function DayClosePage() {
   const hist = useQuery({ queryKey: ['day-close', 'list'], queryFn: () => api.get<any[]>('/day-close', { from: addDays(todayKhi(), -60), to: todayKhi() }), select: (r) => asArray(r) });
   const st = status.data;
   const psc = D(st?.pumpSalesControl);
+  const cashDifference = D(st?.cashDifference);
 
   const close = async () => {
-    if (!psc.isZero() && remarks.trim().length < 3) return toast.error('Pump Sales Control is not zero — enter remarks explaining the difference');
+    if (!st?.canClose) return toast.error('Complete the shift, sales control and physical cash checks before closing this day.');
     setBusy(true);
     try {
       await api.post('/day-close', { businessDate: date, remarks: remarks || undefined });
@@ -55,8 +56,9 @@ export default function DayClosePage() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Day Close" description="Locks the business date once all shifts are closed and Pump Sales Control is zero." />
-      <Card>
+      <PageHeader title="Day Close" description="Locks the business date after shifts, sales control and physical cash are reconciled." />
+      <div className="grid items-start gap-4 xl:grid-cols-12">
+      <Card className="xl:col-span-8">
         <CardHeader className="flex-row flex-wrap items-end justify-between gap-3">
           <CardTitle className="flex items-center gap-2">
             Status
@@ -79,6 +81,10 @@ export default function DayClosePage() {
               </div>
               <ul className="space-y-1.5 text-sm">
                 <li className="flex items-center gap-2">
+                  {st.shiftCount ? <CircleCheck className="size-4 text-success" /> : <CircleAlert className="size-4 text-amber-500" />}
+                  {st.shiftCount ? 'At least one shift is recorded' : 'Record a shift before closing this date'}
+                </li>
+                <li className="flex items-center gap-2">
                   {asArray(st.openShifts).length ? <CircleAlert className="size-4 text-amber-500" /> : <CircleCheck className="size-4 text-success" />}
                   {asArray(st.openShifts).length ? (
                     <span>
@@ -95,12 +101,22 @@ export default function DayClosePage() {
                 </li>
                 <li className="flex items-center gap-2">
                   {psc.isZero() ? <CircleCheck className="size-4 text-success" /> : <CircleAlert className="size-4 text-amber-500" />}
-                  {psc.isZero() ? 'Pump Sales Control is zero' : `Pump Sales Control difference ${fmtMoney(psc)} will be posted with your remarks`}
+                  {psc.isZero() ? 'Pump Sales Control is zero' : `Pump Sales Control difference ${fmtMoney(psc)} must be reconciled before closing`}
+                </li>
+                <li className="flex items-center gap-2">
+                  {st.cashCount && cashDifference.isZero() ? <CircleCheck className="size-4 text-success" /> : <CircleAlert className="size-4 text-amber-500" />}
+                  {!st.cashCount ? (
+                    <span>Physical cash count is missing. <Link href="/denomination" className="text-primary underline">Open Cash Count</Link></span>
+                  ) : cashDifference.isZero() ? (
+                    `Physical cash matches the cash book (${fmtMoney(st.cashBookBalance)})`
+                  ) : (
+                    <span>Cash difference {fmtMoney(cashDifference)} must be reconciled and recounted. <Link href="/denomination" className="text-primary underline">Open Cash Count</Link></span>
+                  )}
                 </li>
               </ul>
               {!st.closed && canAdd && (
                 <div className="space-y-3">
-                  <Field label={psc.isZero() ? 'Remarks' : 'Remarks (required)'}>
+                  <Field label="Remarks">
                     <Textarea value={remarks} onChange={(e) => setRemarks(e.target.value)} />
                   </Field>
                   <div className="flex justify-end">
@@ -121,6 +137,22 @@ export default function DayClosePage() {
           )}
         </CardContent>
       </Card>
+      <Card className="xl:col-span-4">
+        <CardHeader className="border-b pb-3"><CardTitle>Closing position</CardTitle><p className="text-xs text-muted-foreground">Book values and recorded physical cash</p></CardHeader>
+        <CardContent className="space-y-0 pt-2 text-sm">
+          <div className="flex justify-between gap-3 border-b py-3"><span className="text-muted-foreground">Pump Sales Control</span><Money v={st?.pumpSalesControl} signed /></div>
+          <div className="flex justify-between gap-3 border-b py-3"><span className="text-muted-foreground">Cash book</span><Money v={st?.cashBookBalance} signed /></div>
+          <div className="flex justify-between gap-3 border-b py-3"><span className="text-muted-foreground">Physical count</span><span className="tabular-nums">{st?.cashCount ? fmtMoney(st.cashCount.total) : 'Not recorded'}</span></div>
+          <div className="flex justify-between gap-3 py-3 font-semibold"><span>Cash difference</span><span className={st?.cashDifference && !cashDifference.isZero() ? 'tabular-nums text-destructive' : 'tabular-nums'}>{st?.cashDifference == null ? '—' : fmtMoney(st.cashDifference)}</span></div>
+          <div className="grid gap-2 border-t pt-4 text-xs">
+            <Link href="/denomination" className="text-primary hover:underline">Record or review cash count →</Link>
+            <Link href="/meter-reading" className="text-primary hover:underline">Review meter readings →</Link>
+            <Link href="/tank-dips" className="text-primary hover:underline">Review tank dips →</Link>
+          </div>
+          <p className="mt-4 rounded-lg bg-muted px-3 py-2 text-xs leading-relaxed text-muted-foreground">Confirm stock, receipts and staff handover against source documents before closing.</p>
+        </CardContent>
+      </Card>
+      </div>
       <Card>
         <CardHeader>
           <CardTitle>Recent day closes</CardTitle>

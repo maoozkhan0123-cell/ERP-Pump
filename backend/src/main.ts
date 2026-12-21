@@ -33,7 +33,8 @@ async function bootstrap() {
   SwaggerModule.setup('api/docs', app, SwaggerModule.createDocument(app, cfg));
 
   const port = Number(process.env.PORT || 4000);
-  await app.listen(port);
+  if (process.env.HOST) await app.listen(port, process.env.HOST);
+  else await app.listen(port);
   console.log(`API running on http://localhost:${port}/api  (docs: /api/docs)`);
 }
 bootstrap();

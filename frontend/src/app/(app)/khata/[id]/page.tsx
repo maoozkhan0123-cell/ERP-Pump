@@ -56,7 +56,9 @@ export default function PersonKhataPage() {
   const [billFile, setBillFile] = React.useState<File | null>(null);
   const [busy, setBusy] = React.useState<'sale' | 'payment' | 'bill' | ''>('');
   const estimatedRate = rate || rates.data?.find((r) => r.productId === productId)?.sellingRate || products.data?.find((p) => p.id === productId)?.sellingRate || '0';
-  const estimatedAmount = D(liters).times(D(estimatedRate)).toDecimalPlaces(2).toFixed(2);
+  const estimatedAmount = D(liters || 0).times(D(estimatedRate || 0)).toDecimalPlaces(2).toFixed(2);
+  const afterSaleBal = detail.data ? D(detail.data.closing).plus(D(estimatedAmount)).toFixed(2) : '0.00';
+  const afterPayBal = detail.data ? D(detail.data.closing).minus(D(paidAmount || 0)).toFixed(2) : '0.00';
 
   const addSale = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -67,7 +69,7 @@ export default function PersonKhataPage() {
         rate: rate || undefined, shiftId: shiftId || undefined, employeeId: employeeId || undefined });
       setLiters(''); setSlipNo('');
       await invalidate();
-      toast.success('Fuel added to khata');
+      toast.success('Fuel added to customer ledger');
     } catch { /* API shows the error. */ } finally { setBusy(''); }
   };
 
@@ -96,19 +98,19 @@ export default function PersonKhataPage() {
       const input = document.getElementById('khata-bill-file') as HTMLInputElement | null;
       if (input) input.value = '';
       await invalidate();
-      toast.success('Bill saved under this khata');
+      toast.success('Bill saved to customer ledger');
     } catch { /* API shows the error. */ } finally { setBusy(''); }
   };
 
   const deleteBill = async (attachment: Attachment) => {
-    if (!window.confirm(`Delete ${attachment.originalName} from this khata?`)) return;
+    if (!window.confirm(`Delete ${attachment.originalName} from this customer ledger?`)) return;
     try { await api.del(`/khata/${id}/attachments/${attachment.id}`); await invalidate(); toast.success('Bill deleted'); } catch { /* API shows the error. */ }
   };
   const data = detail.data;
   return <div>
-    <PageHeader title={data ? `${data.account.name} — Khata` : 'Khata'}
+    <PageHeader title={data ? `${data.account.name} — Account` : 'Account Statement'}
       description={data ? `${data.account.code} · ${data.account.type === 'EMPLOYEE' ? 'Worker' : 'Customer'}${data.account.phone ? ` · ${data.account.phone}` : ''}` : undefined}
-      actions={<><Button variant="outline" size="sm" asChild><Link href="/khata"><ArrowLeft /> All khate</Link></Button><Button variant="outline" size="sm" onClick={() => window.print()}><Printer /> Print</Button></>} />
+      actions={<><Button variant="outline" size="sm" asChild><Link href="/khata"><ArrowLeft /> All accounts</Link></Button><Button variant="outline" size="sm" onClick={() => window.print()}><Printer /> Print</Button></>} />
     <div className="no-print mb-4"><DateRange from={from} to={to} onChange={(f, t) => { setFrom(f); setTo(t); }} /></div>
     {detail.isLoading && <TableSkeleton rows={7} cols={5} />}
     {detail.isError && <ErrorState error={detail.error} />}
@@ -134,7 +136,10 @@ export default function PersonKhataPage() {
             <Field label="Vehicle number"><Input value={vehicleNo} onChange={(e) => setVehicleNo(e.target.value)} placeholder={data.account.vehicleNumbers?.[0] ?? ''} /></Field>
             <Field label="Shift"><Select value={shiftId} onChange={(e) => setShiftId(e.target.value)}><option value="">No shift</option>{shifts.data?.map((s) => <option key={s.id} value={s.id}>{s.template?.name ?? s.docNo} ({s.docNo})</option>)}</Select></Field>
             <Field label="Nozzle man / worker"><Select value={employeeId} onChange={(e) => setEmployeeId(e.target.value)}><option value="">None</option>{employees.data?.filter((e) => e.active !== false).map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</Select></Field>
-            <div className="flex items-end justify-between gap-2"><span className="text-xs text-muted-foreground">Amount: {fmtMoney(estimatedAmount)}</span><Button type="submit" loading={busy === 'sale'}>Add fuel</Button></div>
+            <div className="flex flex-wrap items-center justify-between gap-2 sm:col-span-2 rounded-lg bg-muted/60 px-3 py-2 text-xs">
+              <span>Auto Total: <strong className="text-sm text-primary tabular-nums">Rs {fmtMoney(estimatedAmount)}</strong> · New Balance: <strong className="tabular-nums">{fmtDrCr(afterSaleBal)}</strong></span>
+              <Button type="submit" size="sm" loading={busy === 'sale'}>Add fuel entry</Button>
+            </div>
           </form>
         </Card>
         <div className="space-y-4">
@@ -143,7 +148,10 @@ export default function PersonKhataPage() {
               <Field label="Date" required><Input type="date" value={paidDate} onChange={(e) => setPaidDate(e.target.value)} required /></Field>
               <Field label="Amount" required><DecimalInput value={paidAmount} onChange={(e) => setPaidAmount(e.target.value)} required /></Field>
               <Field label="Note"><Input value={paidNote} onChange={(e) => setPaidNote(e.target.value)} /></Field>
-              <div className="flex items-end"><Button type="submit" loading={busy === 'payment'}>Record payment</Button></div>
+              <div className="flex flex-wrap items-center justify-between gap-2 sm:col-span-2 rounded-lg bg-muted/60 px-3 py-2 text-xs">
+                <span>New Balance: <strong className="tabular-nums text-emerald-600">{fmtDrCr(afterPayBal)}</strong></span>
+                <Button type="submit" size="sm" loading={busy === 'payment'}>Record payment</Button>
+              </div>
             </form>
           </Card>
           <Card className="p-4"><h2 className="mb-3 font-semibold">Upload bill image</h2>
@@ -157,7 +165,7 @@ export default function PersonKhataPage() {
         </div>
       </div>}
 
-      <Card className="overflow-auto"><h2 className="px-4 pt-4 font-semibold">Daily fuel khata</h2><table className="w-full text-sm"><thead className="bg-muted/70 text-xs uppercase text-muted-foreground"><tr><th className="px-3 py-2 text-left">Date</th><th className="px-3 py-2 text-left">Product</th><th className="px-3 py-2 text-right">Liters</th><th className="px-3 py-2 text-right">Amount</th></tr></thead><tbody>{data.daily.map((r) => <tr key={`${r.date}-${r.product}`} className="border-t"><td className="px-3 py-2">{fmtDate(r.date)}</td><td className="px-3 py-2">{r.product}</td><td className="px-3 py-2 text-right tabular-nums">{fmtQty(r.liters)}</td><td className="px-3 py-2 text-right tabular-nums">{fmtMoney(r.amount)}</td></tr>)}</tbody></table>{!data.daily.length && <EmptyState title="No fuel taken in this period" />}</Card>
+      <Card className="overflow-auto"><h2 className="px-4 pt-4 font-semibold">Daily fuel ledger</h2><table className="w-full text-sm"><thead className="bg-muted/70 text-xs uppercase text-muted-foreground"><tr><th className="px-3 py-2 text-left">Date</th><th className="px-3 py-2 text-left">Product</th><th className="px-3 py-2 text-right">Liters</th><th className="px-3 py-2 text-right">Amount</th></tr></thead><tbody>{data.daily.map((r) => <tr key={`${r.date}-${r.product}`} className="border-t"><td className="px-3 py-2">{fmtDate(r.date)}</td><td className="px-3 py-2">{r.product}</td><td className="px-3 py-2 text-right tabular-nums">{fmtQty(r.liters)}</td><td className="px-3 py-2 text-right tabular-nums">{fmtMoney(r.amount)}</td></tr>)}</tbody></table>{!data.daily.length && <EmptyState title="No fuel taken in this period" />}</Card>
 
       <Card className="overflow-auto"><h2 className="px-4 pt-4 font-semibold">Fuel slips and direct sales</h2><table className="w-full text-sm"><thead className="bg-muted/70 text-xs uppercase text-muted-foreground"><tr><th className="px-3 py-2 text-left">Date</th><th className="px-3 py-2 text-left">Slip / document</th><th className="px-3 py-2 text-left">Product</th><th className="px-3 py-2 text-left">Vehicle</th><th className="px-3 py-2 text-right">Liters</th><th className="px-3 py-2 text-right">Amount</th></tr></thead><tbody>{data.fuel.map((r) => <tr key={`${r.kind}-${r.id}`} className="border-t"><td className="px-3 py-2">{fmtDate(r.date)}</td><td className="px-3 py-2">{r.ref}<div className="text-xs text-muted-foreground">{r.kind}</div></td><td className="px-3 py-2">{r.product}</td><td className="px-3 py-2">{r.vehicleNo || '—'}</td><td className="px-3 py-2 text-right tabular-nums">{fmtQty(r.liters)}</td><td className="px-3 py-2 text-right tabular-nums">{fmtMoney(r.amount)}</td></tr>)}</tbody></table>{!data.fuel.length && <EmptyState title="No fuel slips in this period" />}</Card>
 
@@ -165,7 +173,7 @@ export default function PersonKhataPage() {
         <Card className="overflow-auto"><h2 className="px-4 pt-4 font-semibold">Payments received</h2><table className="w-full text-sm"><thead className="bg-muted/70 text-xs uppercase text-muted-foreground"><tr><th className="px-3 py-2 text-left">Date</th><th className="px-3 py-2 text-left">Voucher</th><th className="px-3 py-2 text-left">Note</th><th className="px-3 py-2 text-right">Amount</th></tr></thead><tbody>{data.payments.map((p) => <tr key={p.id} className="border-t"><td className="px-3 py-2">{fmtDate(p.date)}</td><td className="px-3 py-2">{p.docNo}</td><td className="px-3 py-2">{p.narration}</td><td className="px-3 py-2 text-right tabular-nums">{fmtMoney(p.amount)}</td></tr>)}</tbody></table>{!data.payments.length && <EmptyState title="No cash receipts in this period" />}</Card>
         <Card className="overflow-auto"><h2 className="px-4 pt-4 font-semibold">Bills and images</h2><table className="w-full text-sm"><thead className="bg-muted/70 text-xs uppercase text-muted-foreground"><tr><th className="px-3 py-2 text-left">Date</th><th className="px-3 py-2 text-left">File</th><th className="px-3 py-2 text-left">Note</th><th className="px-3 py-2" /></tr></thead><tbody>{data.attachments.map((a) => <tr key={a.id} className="border-t"><td className="px-3 py-2">{fmtDate(a.businessDate)}</td><td className="px-3 py-2"><a href={`/api/khata/${id}/attachments/${a.id}/file?stationId=${station?.id ?? ''}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline"><FileImage className="size-4" />{a.originalName}</a></td><td className="px-3 py-2">{a.note || '—'}</td><td className="px-3 py-2 text-right">{canDelete && <Button variant="ghost" size="iconSm" aria-label={`Delete ${a.originalName}`} onClick={() => deleteBill(a)}><Trash2 /></Button>}</td></tr>)}</tbody></table>{!data.attachments.length && <EmptyState title="No bills uploaded yet" />}</Card>
       </div>
-      <Card className="overflow-auto"><h2 className="px-4 pt-4 font-semibold">Running khata balance</h2><table className="w-full text-sm"><thead className="bg-muted/70 text-xs uppercase text-muted-foreground"><tr><th className="px-3 py-2 text-left">Date</th><th className="px-3 py-2 text-left">Voucher</th><th className="px-3 py-2 text-left">Details</th><th className="px-3 py-2 text-right">Taken / debit</th><th className="px-3 py-2 text-right">Paid / credit</th><th className="px-3 py-2 text-right">Balance</th></tr></thead><tbody><tr className="border-t bg-muted/30"><td className="px-3 py-2" colSpan={5}>Opening balance</td><td className="px-3 py-2 text-right tabular-nums">{fmtDrCr(data.opening)}</td></tr>{data.ledger.map((row) => <tr key={row.id} className="border-t"><td className="px-3 py-2">{fmtDate(row.date)}</td><td className="px-3 py-2">{row.voucher}</td><td className="px-3 py-2">{row.narration}</td><td className="px-3 py-2 text-right tabular-nums">{D(row.debit).isZero() ? '' : fmtMoney(row.debit)}</td><td className="px-3 py-2 text-right tabular-nums">{D(row.credit).isZero() ? '' : fmtMoney(row.credit)}</td><td className="px-3 py-2 text-right tabular-nums">{fmtDrCr(row.balance)}</td></tr>)}</tbody></table></Card>
+      <Card className="overflow-auto"><h2 className="px-4 pt-4 font-semibold">Running ledger balance</h2><table className="w-full text-sm"><thead className="bg-muted/70 text-xs uppercase text-muted-foreground"><tr><th className="px-3 py-2 text-left">Date</th><th className="px-3 py-2 text-left">Voucher</th><th className="px-3 py-2 text-left">Details</th><th className="px-3 py-2 text-right">Taken / debit</th><th className="px-3 py-2 text-right">Paid / credit</th><th className="px-3 py-2 text-right">Balance</th></tr></thead><tbody><tr className="border-t bg-muted/30"><td className="px-3 py-2" colSpan={5}>Opening balance</td><td className="px-3 py-2 text-right tabular-nums">{fmtDrCr(data.opening)}</td></tr>{data.ledger.map((row) => <tr key={row.id} className="border-t"><td className="px-3 py-2">{fmtDate(row.date)}</td><td className="px-3 py-2">{row.voucher}</td><td className="px-3 py-2">{row.narration}</td><td className="px-3 py-2 text-right tabular-nums">{D(row.debit).isZero() ? '' : fmtMoney(row.debit)}</td><td className="px-3 py-2 text-right tabular-nums">{D(row.credit).isZero() ? '' : fmtMoney(row.credit)}</td><td className="px-3 py-2 text-right tabular-nums">{fmtDrCr(row.balance)}</td></tr>)}</tbody></table></Card>
       {accountPerms.canView && <Button variant="outline" asChild><Link href={`/accounts/${id}/ledger`}><ArrowLeft /> Full account ledger</Link></Button>}
     </div>}
   </div>;

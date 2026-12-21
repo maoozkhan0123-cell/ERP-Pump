@@ -102,7 +102,7 @@ const DAY_CLOSE = 'DayClose';
 
 @Injectable()
 export class DayCloseService {
-  constructor(private prisma: PrismaService, private posting: PostingService, private setup: AccountsSetupService, private audit: AuditService) {}
+  constructor(private prisma: PrismaService, private posting: PostingService, private setup: AccountsSetupService, private audit: AuditService, private denominations: DenominationsService) {}
 
   /** Σ(Dr − Cr) of Pump Sales Control lines dated on this business date. */
   async pscForDate(db: Tx, stationId: string, businessDate: Date) {
@@ -113,16 +113,22 @@ export class DayCloseService {
 
   async status(stationId: string, date: string, db: Tx = this.prisma) {
     const businessDate = toDateOnly(date);
-    const [dc, openShifts, psc, shiftCount] = await Promise.all([
+    const [dc, openShifts, psc, shiftCount, cashCount, cashBookBalance] = await Promise.all([
       db.dayClose.findUnique({ where: { stationId_businessDate: { stationId, businessDate } } }),
       db.shift.findMany({ where: { stationId, businessDate, status: 'OPEN' }, select: { id: true, docNo: true, openedAt: true, template: { select: { name: true } } } }),
       this.pscForDate(db, stationId, businessDate),
       db.shift.count({ where: { stationId, businessDate } }),
+      db.denomination.findFirst({ where: { stationId, businessDate, shiftId: null }, orderBy: { createdAt: 'desc' } }),
+      this.denominations.systemCash(stationId, businessDate, db),
     ]);
     const closed = !!dc?.closed;
+    const cashDifference = cashCount ? money(D(cashCount.total).minus(cashBookBalance)) : null;
     return {
       date: ymd(businessDate), closed, closedAt: dc?.closedAt ?? null, openShifts, shiftCount, pumpSalesControl: psc.balance.toFixed(2),
-      canClose: !closed && openShifts.length === 0, remarksRequired: !psc.balance.isZero(), dayClose: dc,
+      cashCount: cashCount ? { id: cashCount.id, total: cashCount.total.toFixed(2), recordedAt: cashCount.createdAt } : null,
+      cashBookBalance: cashBookBalance.toFixed(2), cashDifference: cashDifference?.toFixed(2) ?? null,
+      canClose: !closed && shiftCount > 0 && openShifts.length === 0 && psc.balance.isZero() && cashDifference?.isZero() === true,
+      remarksRequired: false, dayClose: dc,
     };
   }
 
@@ -132,31 +138,26 @@ export class DayCloseService {
   }
 
   /**
-   * Close a business date: every shift of the date must be closed. A non-zero Pump Sales Control balance for the date
-   * is moved to Cash Short/Excess (remarks required). After closing, PostingService rejects postings to the date for non-admins.
+   * Close a business date only after shifts, Pump Sales Control and physical cash are reconciled.
+   * An unexplained balance must be resolved through a separately authorized transaction.
    */
   close(stationId: string, b: z.infer<typeof closeSchema>, ctx: Ctx) {
     return this.prisma.tx(async (tx) => {
       const businessDate = toDateOnly(b.businessDate);
       const existing = await tx.dayClose.findUnique({ where: { stationId_businessDate: { stationId, businessDate } } });
       if (existing?.closed) throw new BadRequestException(`${ymd(businessDate)} is already closed`);
+      const shiftCount = await tx.shift.count({ where: { stationId, businessDate } });
+      if (!shiftCount) throw new BadRequestException(`No shift is recorded for ${ymd(businessDate)}`);
       const open = await tx.shift.count({ where: { stationId, businessDate, status: 'OPEN' } });
       if (open) throw new BadRequestException(`Close all shifts of ${ymd(businessDate)} first (${open} still open)`);
-      const { pscId, balance } = await this.pscForDate(tx, stationId, businessDate);
-      let journalId: string | null = null;
-      if (!balance.isZero()) {
-        if (!b.remarks) throw new BadRequestException(`Pump Sales Control for the day is ${balance.toFixed(2)}; remarks are required to post the difference`);
-        const sx = await this.setup.sysId(tx, stationId, SYS.CASH_SHORT_EXCESS);
-        const amt = balance.abs();
-        const j = await this.posting.post(tx, {
-          stationId, voucherType: 'DAY_CLOSE', businessDate, sourceType: DAY_CLOSE, sourceId: `${stationId}:${ymd(businessDate)}`, ...postOpts(ctx),
-          narration: `Day close ${ymd(businessDate)}: Pump Sales Control ${balance.gt(0) ? 'short' : 'excess'} ${amt.toFixed(2)} — ${b.remarks}`,
-          lines: balance.gt(0)
-            ? [{ accountId: sx, debit: amt }, { accountId: pscId, credit: amt }]
-            : [{ accountId: pscId, debit: amt }, { accountId: sx, credit: amt }],
-        });
-        journalId = j.id;
-      }
+      const { balance } = await this.pscForDate(tx, stationId, businessDate);
+      if (!balance.isZero()) throw new BadRequestException(`Pump Sales Control for ${ymd(businessDate)} is ${balance.toFixed(2)}. Reconcile the underlying sales and collections before closing.`);
+      const cashCount = await tx.denomination.findFirst({ where: { stationId, businessDate, shiftId: null }, orderBy: { createdAt: 'desc' } });
+      if (!cashCount) throw new BadRequestException(`Save a physical cash count for ${ymd(businessDate)} before closing.`);
+      const cashBookBalance = await this.denominations.systemCash(stationId, businessDate, tx);
+      const cashDifference = money(D(cashCount.total).minus(cashBookBalance));
+      if (!cashDifference.isZero()) throw new BadRequestException(`Physical cash differs from the cash book by ${cashDifference.toFixed(2)}. Reconcile the underlying transactions and recount before closing.`);
+      const journalId: string | null = null;
       const data = { closed: true, closedAt: new Date(), closedById: ctx.user.id, pumpControlDiff: P(balance), journalId, remarks: b.remarks, reopenedAt: null, reopenedById: null };
       const row = existing
         ? await tx.dayClose.update({ where: { id: existing.id }, data })

@@ -1,7 +1,7 @@
 'use client';
 import * as React from 'react';
 import { flexRender, getCoreRowModel, getSortedRowModel, useReactTable, type ColumnDef, type SortingState, type RowData } from '@tanstack/react-table';
-import { ArrowDown, ArrowUp } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { EmptyState, TableSkeleton } from './common';
 
@@ -52,9 +52,9 @@ export function DataTable<T>({
 
   if (loading) return <TableSkeleton cols={Math.min(columns.length, 7)} />;
   return (
-    <div className={cn('relative w-full overflow-auto', className)} style={maxHeight ? { maxHeight } : undefined}>
-      <table className="w-full border-collapse text-sm">
-        <thead className="bg-muted/70">
+    <div className={cn('relative w-full overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring', className)} style={maxHeight ? { maxHeight } : undefined} role="region" aria-label="Records table" tabIndex={0}>
+      <table className="min-w-full border-collapse text-[13px]">
+        <thead className="bg-muted">
           {table.getHeaderGroups().map((hg) => (
             <tr key={hg.id} className="border-b">
               {hg.headers.map((h) => {
@@ -64,16 +64,15 @@ export function DataTable<T>({
                   <th
                     key={h.id}
                     className={cn(
-                      'sticky top-0 z-[1] h-9 whitespace-nowrap bg-muted px-2.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground',
+                      'sticky top-0 z-[1] h-10 whitespace-nowrap border-b bg-muted px-3 text-[11px] font-semibold uppercase tracking-[0.07em] text-muted-foreground',
                       align(h.column.columnDef.meta?.align),
-                      sortable && 'cursor-pointer select-none hover:text-foreground',
                     )}
-                    onClick={sortable ? h.column.getToggleSortingHandler() : undefined}
+                    aria-sort={sortable ? dir === 'asc' ? 'ascending' : dir === 'desc' ? 'descending' : 'none' : undefined}
                   >
-                    <span className={cn('inline-flex items-center gap-1', h.column.columnDef.meta?.align === 'right' && 'flex-row-reverse')}>
+                    {sortable ? <button type="button" className={cn('inline-flex items-center gap-1 rounded text-inherit transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring', h.column.columnDef.meta?.align === 'right' && 'flex-row-reverse')} onClick={h.column.getToggleSortingHandler()} aria-label={`Sort by ${typeof h.column.columnDef.header === 'string' ? h.column.columnDef.header : h.column.id}`}>
                       {h.isPlaceholder ? null : flexRender(h.column.columnDef.header, h.getContext())}
-                      {dir === 'asc' ? <ArrowUp className="size-3" /> : dir === 'desc' ? <ArrowDown className="size-3" /> : null}
-                    </span>
+                      {dir === 'asc' ? <ArrowUp className="size-3" /> : dir === 'desc' ? <ArrowDown className="size-3" /> : <ArrowUpDown className="size-3 opacity-50" />}
+                    </button> : <span>{h.isPlaceholder ? null : flexRender(h.column.columnDef.header, h.getContext())}</span>}
                   </th>
                 );
               })}
@@ -84,11 +83,13 @@ export function DataTable<T>({
           {table.getRowModel().rows.map((r) => (
             <tr
               key={r.id}
-              className={cn('border-b transition-colors hover:bg-muted/40', onRowClick && 'cursor-pointer', rowClassName?.(r.original))}
+              className={cn('h-11 border-b transition-colors hover:bg-primary-soft/35 focus-visible:bg-primary-soft/35 focus-visible:outline-none', onRowClick && 'cursor-pointer', rowClassName?.(r.original))}
               onClick={onRowClick ? () => onRowClick(r.original) : undefined}
+              tabIndex={onRowClick ? 0 : undefined}
+              onKeyDown={onRowClick ? (event) => { if (event.key === 'Enter') onRowClick(r.original); } : undefined}
             >
               {r.getVisibleCells().map((c) => (
-                <td key={c.id} className={cn('px-2.5 py-1.5', align(c.column.columnDef.meta?.align), c.column.columnDef.meta?.align === 'right' && 'tabular-nums', c.column.columnDef.meta?.className)}>
+                <td key={c.id} className={cn('px-3 py-2.5', align(c.column.columnDef.meta?.align), c.column.columnDef.meta?.align === 'right' && 'tabular-nums', c.column.columnDef.meta?.className)}>
                   {flexRender(c.column.columnDef.cell, c.getContext())}
                 </td>
               ))}

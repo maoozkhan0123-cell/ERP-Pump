@@ -70,7 +70,7 @@ export default function SetupPage() {
     { label: 'Tanks and calibration', detail: 'Connect each fuel tank and upload its dip chart', href: '/masters/tanks', count: `${status.data.tanks} tanks`, done: status.data.tanks > 0 && status.data.tanksWithoutCalibration === 0 },
     { label: 'Nozzles and meters', detail: 'Assign tank and product to every nozzle', href: '/masters/nozzles', count: `${status.data.nozzles} nozzles`, done: status.data.nozzles > 0 },
     { label: 'Workers', detail: 'Add pump workers and their employee ledgers', href: '/masters/employees', count: `${status.data.employees} workers`, done: status.data.employees > 0 },
-    { label: 'Customer khata', detail: 'Add credit customers, vehicles and bill pictures', href: '/khata', count: `${status.data.customers} customers`, done: status.data.customers > 0, optional: true },
+    { label: 'Customer ledgers', detail: 'Add credit customers, vehicles and bill pictures', href: '/khata', count: `${status.data.customers} customers`, done: status.data.customers > 0, optional: true },
     { label: 'Supplier accounts', detail: 'Add suppliers and their payable accounts', href: '/accounts', count: `${status.data.suppliers} suppliers`, done: status.data.suppliers > 0, optional: true },
     { label: 'Staff login IDs', detail: 'Create user IDs, passwords, roles and station access', href: '/admin/users', count: `${status.data.users} IDs`, done: status.data.users > 1, adminOnly: true },
     { label: 'Opening balances', detail: 'Post old dues, tank/lube stock and initial meter readings', href: '/opening-balances', count: `${status.data.openings} entries`, done: status.data.openings > 0, optional: true },

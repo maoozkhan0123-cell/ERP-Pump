@@ -22,6 +22,7 @@ export function DenominationGrid({
 }) {
   const total = denominationTotal(counts);
   const diff = expected !== undefined && expected !== null ? total.minus(D(expected)) : null;
+  const invalidExpected = expected !== undefined && expected !== null && D(expected).isNegative();
   return (
     <div data-nav-root className="rounded-md border">
       <table className="w-full text-sm">
@@ -75,9 +76,9 @@ export function DenominationGrid({
           {diff && (
             <tr>
               <td className="px-3 py-1.5" colSpan={2}>
-                {diff.isNegative() ? 'Short' : diff.isZero() ? 'Balanced' : 'Excess'}
+                {invalidExpected ? 'Unreconciled difference' : diff.isNegative() ? 'Short' : diff.isZero() ? 'Balanced' : 'Excess'}
               </td>
-              <td className={cn('px-3 py-1.5 text-right tabular-nums', diff.isNegative() ? 'text-destructive' : !diff.isZero() && 'text-success')}>{fmtMoney(diff)}</td>
+              <td className={cn('px-3 py-1.5 text-right tabular-nums', invalidExpected || diff.isNegative() ? 'text-destructive' : !diff.isZero() && 'text-success')}>{fmtMoney(diff)}</td>
             </tr>
           )}
         </tfoot>

@@ -38,9 +38,9 @@ export function useSwitchStation() {
   return React.useCallback(
     (s: StationRef) => {
       setStation(s);
-      const me = qc.getQueryData(['me']);
+      const me = qc.getQueryData<Me>(['me']);
       qc.clear();
-      if (me) qc.setQueryData(['me'], me);
+      if (me?.stations.some((entry) => entry.station.id === s.id)) qc.setQueryData(['me'], me);
     },
     [qc],
   );
@@ -60,11 +60,12 @@ export function useCurrentStation() {
 export function usePerms(module?: string) {
   const { data: me } = useMe();
   const st = useStationRef();
+  const role = me?.stations.find((entry) => entry.station.id === st?.id)?.role ?? me?.role;
   const acts = allowedActions(me, st?.id, module);
   return {
     me,
-    role: me?.role,
-    isAdmin: me?.role === 'ADMIN',
+    role,
+    isAdmin: role === 'ADMIN',
     canView: acts.includes('view'),
     canAdd: acts.includes('add'),
     canEdit: acts.includes('edit'),

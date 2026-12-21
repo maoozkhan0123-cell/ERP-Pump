@@ -41,7 +41,7 @@ export class DashboardService {
     for (const l of todayLube) addP(l.productId, l._sum.qty, l._sum.amount);
     const salesByProduct = products
       .filter((p) => byProduct.has(p.id))
-      .map((p) => ({ productId: p.id, product: p.name, category: p.category, liters: q3(byProduct.get(p.id)!.liters), amount: m2(byProduct.get(p.id)!.amount) }));
+      .map((p) => ({ productId: p.id, product: p.name, category: p.category, unit: p.category === 'FUEL' ? 'L' : (p.unit || 'pcs'), quantity: q3(byProduct.get(p.id)!.liters), liters: q3(byProduct.get(p.id)!.liters), amount: m2(byProduct.get(p.id)!.amount) }));
     const totalSales = [...byProduct.values()].reduce((s, v) => s.plus(v.amount), zero());
 
     // ── shifts

@@ -95,7 +95,8 @@ export function shiftLabel(s: Shift | undefined | null) {
   const name = pick<string>(s, 'template.name', 'templateName', 'name') ?? 'Shift';
   const d = String(s.businessDate ?? '').slice(0, 10);
   const [y, m, dd] = d.split('-');
-  return `${name} · ${dd}-${m}-${y}${s.docNo ? ` · ${s.docNo}` : ''}${s.status === 'CLOSED' ? ' (closed)' : ''}`;
+  const date = y && m && dd ? `${dd}-${m}-${y}` : '';
+  return `${[name, date, s.docNo].filter(Boolean).join(' · ')}${s.status === 'CLOSED' ? ' (closed)' : ''}`;
 }
 
 export function shiftOptions(shifts: Shift[] | undefined): ComboOption[] {

@@ -43,21 +43,49 @@ export class AuthGuard implements CanActivate {
     req.user = { id: user.id, username: user.username, name: user.name, role: user.role };
 
     const roles = this.reflector.getAllAndOverride<Role[]>(ROLES, handlers);
-    if (roles?.length && !roles.includes(user.role)) throw new ForbiddenException('Insufficient role');
-
-    if (this.reflector.getAllAndOverride<boolean>(NO_STATION, handlers)) return true;
+    if (this.reflector.getAllAndOverride<boolean>(NO_STATION, handlers)) {
+      if (roles?.length && !roles.includes(user.role)) throw new ForbiddenException('Insufficient role');
+      return true;
+    }
 
     const stationId = (req.headers['x-station-id'] as string) || (req.query?.stationId as string);
     if (!stationId) throw new ForbiddenException('No station selected (X-Station-Id header)');
-    const access = await this.prisma.userStation.findUnique({ where: { userId_stationId: { userId: user.id, stationId } } });
+    const access = await this.prisma.userStation.findUnique({
+      where: { userId_stationId: { userId: user.id, stationId } },
+      include: { station: { select: { active: true, branch: { select: { id: true, companyId: true, active: true, company: { select: { active: true, businessType: true, enabledModules: true } } } } } } },
+    });
     if (!access) throw new ForbiddenException('No access to this station');
+    if (!access.station.active) throw new ForbiddenException('Station is inactive');
+    // Legacy stations are deliberately unmapped until their legal owner is confirmed.
+    // Once mapped, both company and branch grants become mandatory.
+    const branch = access.station.branch;
+    let role = user.role;
+    let companyPermissions: Record<string, string[]> | null = null;
+    let branchPermissions: Record<string, string[]> | null = null;
+    if (branch) {
+      if (!branch.active || !branch.company.active || branch.company.businessType !== 'PETROL_PUMP')
+        throw new ForbiddenException('Station is not an active pump branch');
+      const [companyGrant, branchGrant] = await Promise.all([
+        this.prisma.companyMembership.findUnique({ where: { companyId_userId: { companyId: branch.companyId, userId: user.id } } }),
+        this.prisma.branchMembership.findUnique({ where: { branchId_userId: { branchId: branch.id, userId: user.id } } }),
+      ]);
+      if (!companyGrant || !branchGrant) throw new ForbiddenException('No access to this company branch');
+      if (!branch.company.enabledModules.includes('fuel')) throw new ForbiddenException('Fuel operations are disabled for this company');
+      role = companyGrant.role;
+      companyPermissions = companyGrant.permissions as Record<string, string[]> | null;
+      branchPermissions = branchGrant.permissions as Record<string, string[]> | null;
+      req.companyId = branch.companyId;
+      req.branchId = branch.id;
+    }
     req.stationId = stationId;
+    req.user.role = role;
+    if (roles?.length && !roles.includes(role)) throw new ForbiddenException('Insufficient role');
 
     const perm = this.reflector.getAllAndOverride<{ module: string; action: string }>(PERMISSION, handlers);
-    if (perm && user.role !== 'ADMIN') {
-      if (user.role === 'OPERATOR' && !OPERATOR_MODULES.has(perm.module)) throw new ForbiddenException('Operators cannot access this module');
-      const custom = (access.permissions as Record<string, string[]> | null)?.[perm.module];
-      const allowed = custom ?? ROLE_DEFAULTS[user.role];
+    if (perm && role !== 'ADMIN') {
+      if (role === 'OPERATOR' && !OPERATOR_MODULES.has(perm.module)) throw new ForbiddenException('Operators cannot access this module');
+      const custom = branchPermissions?.[perm.module] ?? companyPermissions?.[perm.module] ?? (access.permissions as Record<string, string[]> | null)?.[perm.module];
+      const allowed = custom ?? ROLE_DEFAULTS[role];
       if (!allowed.includes(perm.action)) throw new ForbiddenException(`No ${perm.action} permission on ${perm.module}`);
     }
     return true;

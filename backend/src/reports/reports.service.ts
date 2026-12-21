@@ -1,4 +1,5 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { Station } from '@prisma/client';
 import { AuthUser } from '../common/auth.decorators';
 import { PrismaService } from '../prisma/prisma.service';
 import { accountingReports } from './defs/accounting.reports';
@@ -22,12 +23,29 @@ export class ReportsService {
     return [...this.defs.values()].map((d) => ({ key: d.key, title: d.title, filters: d.filters }));
   }
 
-  /** Build the run context: the selected station, or every accessible station when consolidated (Admin only). */
+  /** Consolidate only authorized branches of the selected station's legal company. */
   async context(user: AuthUser, stationId: string, consolidated: boolean): Promise<ReportCtx> {
     if (consolidated && user.role !== 'ADMIN') throw new ForbiddenException('Consolidated reports are available to Admin only');
-    const stations = consolidated
-      ? (await this.prisma.userStation.findMany({ where: { userId: user.id, station: { active: true } }, include: { station: true } })).map((u) => u.station)
-      : await this.prisma.station.findMany({ where: { id: stationId } });
+    let stations: Station[];
+    if (consolidated) {
+      const selected = await this.prisma.station.findUnique({ where: { id: stationId }, select: { branch: { select: { companyId: true } } } });
+      if (!selected?.branch) throw new ForbiddenException('Consolidated reports require a confirmed company and branch mapping');
+      const grants = await this.prisma.userStation.findMany({
+        where: {
+          userId: user.id,
+          station: { active: true, branch: {
+            companyId: selected.branch.companyId, active: true,
+            memberships: { some: { userId: user.id } },
+            company: { active: true, memberships: { some: { userId: user.id } } },
+          } },
+        },
+        include: { station: true },
+      });
+      stations = grants.map((grant) => grant.station);
+      if (!stations.some((station) => station.id === stationId)) throw new ForbiddenException('No access to this company branch');
+    } else {
+      stations = await this.prisma.station.findMany({ where: { id: stationId } });
+    }
     stations.sort((a, b) => a.name.localeCompare(b.name));
     return { prisma: this.prisma, user, stationIds: stations.map((s) => s.id), stations, consolidated };
   }

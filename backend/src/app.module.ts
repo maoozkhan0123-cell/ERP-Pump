@@ -12,6 +12,8 @@ import { OperationsModule } from './modules/operations.module';
 import { FinanceModule } from './modules/finance.module';
 import { ReportsModule } from './modules/reports.module';
 import { SetupModule } from './setup/setup.module';
+import { OrganizationsModule } from './organizations/organizations.module';
+import { AssistantModule } from './assistant/assistant.module';
 
 @Module({
   imports: [
@@ -25,6 +27,8 @@ import { SetupModule } from './setup/setup.module';
     FinanceModule, // vouchers, sales, purchases, day close        (src/finance/*)
     ReportsModule, // reports, dashboard, PDF/Excel                 (src/reports/*)
     SetupModule,
+    OrganizationsModule,
+    AssistantModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },

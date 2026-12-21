@@ -15,3 +15,4 @@ uploads
 /backend/*.log
 /frontend/*.log
 backend/setup-credentials.txt
+local-reports/

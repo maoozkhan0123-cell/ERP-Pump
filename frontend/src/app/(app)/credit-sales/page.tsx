@@ -54,7 +54,7 @@ function CreditSaleForm({ doc, onDone, onCancel }: DocFormProps) {
         { name: 'businessDate', label: 'Date', type: 'date', required: true },
         { name: 'shiftId', label: 'Shift', type: 'select', options: d.shiftOpts, placeholder: '— none —' },
         { name: 'employeeId', label: 'Nozzle man', type: 'select', options: (employees.data ?? []).map((e) => ({ value: e.id, label: e.name })), placeholder: '— none —' },
-        { name: 'customerId', label: 'Khata holder', type: 'combobox', required: true, options: customers.options, span: 2 },
+        { name: 'customerId', label: 'Customer account', type: 'combobox', required: true, options: customers.options, span: 2 },
         {
           name: 'vehicleNo',
           label: 'Vehicle no',

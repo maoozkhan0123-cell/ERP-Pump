@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Injectable, Module, Param, Patch, Post, Put, Delete, BadRequestException, ForbiddenException } from '@nestjs/common';
+import { Body, Controller, Get, Injectable, Module, Param, Patch, Post, Put, Delete, BadRequestException, ForbiddenException, ConflictException } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import * as bcrypt from 'bcryptjs';
 import { z } from 'zod';
@@ -7,6 +7,7 @@ import { AccountsSetupService } from '../core/accounts-setup.service';
 import { AuditService } from '../core/audit.service';
 import { CurrentUser, AuthUser, NoStation, Roles, ReqCtx, Ctx, StationId } from '../common/auth.decorators';
 import { ZodPipe, zDec } from '../common/zod.pipe';
+import { AuthModule, AuthService } from '../auth/auth.module';
 
 const stationSchema = z.object({
   code: z.string().trim().min(1).max(20),
@@ -44,6 +45,7 @@ export class StationsService {
   /** Create a station with its chart of accounts, shift templates and grant access to all admins. */
   async create(data: z.infer<typeof stationSchema>, ctx: Partial<Ctx>) {
     return this.prisma.tx(async (tx) => {
+      if (await tx.workspace.count()) throw new ConflictException('Add pump branches through the business workspace');
       if (await tx.station.findUnique({ where: { code: data.code } })) throw new BadRequestException('Station code already exists');
       const st = await tx.station.create({ data });
       await this.setup.seedStation(tx, st.id);
@@ -60,14 +62,14 @@ export class StationsService {
 @ApiTags('stations')
 @Controller('stations')
 export class StationsController {
-  constructor(private prisma: PrismaService, private svc: StationsService, private audit: AuditService) {}
+  constructor(private prisma: PrismaService, private svc: StationsService, private audit: AuditService, private auth: AuthService) {}
 
   /** Stations the current user can access (station picker). */
   @NoStation()
   @Get()
   async mine(@CurrentUser() u: AuthUser) {
-    const rows = await this.prisma.userStation.findMany({ where: { userId: u.id, station: { active: true } }, include: { station: true }, orderBy: { station: { name: 'asc' } } });
-    return rows.map((r) => r.station);
+    const profile = await this.auth.profile(u.id);
+    return profile.stations.map((entry) => entry.station).sort((a, b) => a.name.localeCompare(b.name));
   }
 
   @NoStation()
@@ -98,11 +100,22 @@ export class StationsController {
 export class UsersController {
   constructor(private prisma: PrismaService, private audit: AuditService) {}
 
+  private async legacyUser(id: string) {
+    if (await this.prisma.companyMembership.count({ where: { userId: id } }))
+      throw new ForbiddenException('Manage this user within their business');
+  }
+
+  private async legacyStations(ids: string[]) {
+    const rows = await this.prisma.station.findMany({ where: { id: { in: ids }, branchId: null }, select: { id: true } });
+    if (rows.length !== new Set(ids).size) throw new ForbiddenException('Manage company branches within their business');
+  }
+
   @NoStation()
   @Roles('ADMIN')
   @Get()
-  list() {
+  async list() {
     return this.prisma.user.findMany({
+      where: { companyMemberships: { none: {} } },
       orderBy: { username: 'asc' },
       select: { id: true, username: true, name: true, role: true, active: true, stations: { select: { stationId: true, permissions: true } } },
     });
@@ -112,6 +125,7 @@ export class UsersController {
   @Roles('ADMIN')
   @Post()
   async create(@Body(new ZodPipe(userSchema)) b: z.infer<typeof userSchema>, @ReqCtx() ctx: Ctx) {
+    await this.legacyStations(b.stationIds);
     if (!b.password) throw new BadRequestException('Password is required');
     if (await this.prisma.user.findUnique({ where: { username: b.username } })) throw new BadRequestException('Username already exists');
     const u = await this.prisma.user.create({
@@ -128,6 +142,8 @@ export class UsersController {
   @Roles('ADMIN')
   @Put(':id')
   async update(@Param('id') id: string, @Body(new ZodPipe(userSchema)) b: z.infer<typeof userSchema>, @ReqCtx() ctx: Ctx) {
+    await this.legacyUser(id);
+    await this.legacyStations(b.stationIds);
     const before = await this.prisma.user.findUniqueOrThrow({ where: { id }, include: { stations: true } });
     await this.prisma.$transaction(async (tx) => {
       await tx.user.update({
@@ -148,6 +164,8 @@ export class UsersController {
   @Roles('ADMIN')
   @Put(':id/permissions/:stationId')
   async permissions(@Param('id') id: string, @Param('stationId') stationId: string, @Body() body: Record<string, string[]>, @ReqCtx() ctx: Ctx) {
+    await this.legacyUser(id);
+    await this.legacyStations([stationId]);
     const r = await this.prisma.userStation.update({ where: { userId_stationId: { userId: id, stationId } }, data: { permissions: body } });
     await this.audit.log(null, { ...ctx, stationId }, 'UPDATE', 'UserPermissions', id, null, body);
     return r;
@@ -157,6 +175,7 @@ export class UsersController {
   @Roles('ADMIN')
   @Delete(':id')
   async deactivate(@Param('id') id: string, @ReqCtx() ctx: Ctx) {
+    await this.legacyUser(id);
     if (id === ctx.user.id) throw new ForbiddenException('You cannot deactivate yourself');
     await this.prisma.user.update({ where: { id }, data: { active: false, tokenVersion: { increment: 1 } } });
     await this.audit.log(null, ctx, 'DELETE', 'User', id);
@@ -164,5 +183,5 @@ export class UsersController {
   }
 }
 
-@Module({ controllers: [StationsController, UsersController], providers: [StationsService], exports: [StationsService] })
+@Module({ imports: [AuthModule], controllers: [StationsController, UsersController], providers: [StationsService], exports: [StationsService] })
 export class StationsModule {}

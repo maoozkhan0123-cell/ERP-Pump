@@ -51,7 +51,7 @@ function StationsInner() {
           <div className="flex items-center gap-3 text-sm">
             {me.data && (
               <span className="text-muted-foreground">
-                {me.data.name} · {me.data.role}
+                {me.data.name}
               </span>
             )}
             <Button variant="outline" size="sm" onClick={() => logout(() => qc.clear())}>
@@ -74,6 +74,7 @@ function StationsInner() {
                   <div className="min-w-0">
                     <div className="font-semibold">{s.name}</div>
                     <div className="text-xs font-medium text-primary">{s.code}</div>
+                    <div className="text-xs text-muted-foreground">{me.data?.stations.find((entry) => entry.station.id === s.id)?.role ?? me.data?.role}</div>
                     {s.address && (
                       <div className="mt-2 flex items-start gap-1 text-xs text-muted-foreground">
                         <MapPin className="mt-0.5 size-3 shrink-0" /> {s.address}
